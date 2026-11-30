@@ -57,7 +57,6 @@ $string['chart_tokens_by_month'] = 'Number of credits consumed per month';
 $string['chart_user_consumption'] = 'Credits consumed by user per service';
 $string['config_heading'] = 'Configuration';
 $string['config_open_settings'] = 'Open the provider settings';
-$string['config_plugins_desc'] = 'The limits of each Datacurso plugin are configured in its own settings page, from the <a href="{$a->url}">plugins list</a>.';
 $string['config_provider_desc'] = 'The license key and the limits of the provider\'s own text and image actions are configured in the settings page of the provider in Moodle.';
 $string['config_provider_disabled'] = 'The Datacurso AI provider is disabled. The license key alone is not enough: an administrator must enable the provider in <a href="{$a->url}">Site administration > AI > AI providers</a>.';
 $string['config_provider_enabled'] = 'The Datacurso AI provider is enabled.';

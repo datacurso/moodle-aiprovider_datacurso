@@ -48,7 +48,6 @@ $string['chart_tokens_by_day'] = 'Kreditverbrauch nach Tag';
 $string['chart_tokens_by_month'] = 'Anzahl der pro Monat verbrauchten Kredite';
 $string['config_heading'] = 'Konfiguration';
 $string['config_open_settings'] = 'Anbietereinstellungen öffnen';
-$string['config_plugins_desc'] = 'Die Limits jedes Datacurso-Plugins werden auf dessen eigener Einstellungsseite in der <a href="{$a->url}">Plugin-Liste</a> konfiguriert.';
 $string['config_provider_desc'] = 'Der Lizenzschlüssel und die Limits der eigenen Text- und Bildaktionen des Anbieters werden auf der Einstellungsseite des Anbieters in Moodle konfiguriert.';
 $string['config_provider_disabled'] = 'Der Datacurso-KI-Anbieter ist deaktiviert. Der Lizenzschlüssel allein genügt nicht: Ein Administrator muss den Anbieter unter <a href="{$a->url}">Website-Administration > KI > KI-Anbieter</a> aktivieren.';
 $string['config_provider_enabled'] = 'Der Datacurso-KI-Anbieter ist aktiviert.';

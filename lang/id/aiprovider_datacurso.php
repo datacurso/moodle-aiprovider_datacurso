@@ -48,7 +48,6 @@ $string['chart_tokens_by_day'] = 'Konsumsi kredit per hari';
 $string['chart_tokens_by_month'] = 'Jumlah kredit yang dikonsumsi per bulan';
 $string['config_heading'] = 'Konfigurasi';
 $string['config_open_settings'] = 'Buka pengaturan penyedia';
-$string['config_plugins_desc'] = 'Batas setiap plugin Datacurso diatur di halaman pengaturannya sendiri, dari <a href="{$a->url}">daftar plugin</a>.';
 $string['config_provider_desc'] = 'Kunci lisensi dan batas aksi teks dan gambar bawaan penyedia diatur di halaman pengaturan penyedia di Moodle.';
 $string['config_provider_disabled'] = 'Penyedia AI Datacurso dinonaktifkan. Kunci lisensi saja tidak cukup: administrator harus mengaktifkan penyedia di <a href="{$a->url}">Administrasi situs > AI > Penyedia AI</a>.';
 $string['config_provider_enabled'] = 'Penyedia AI Datacurso diaktifkan.';

@@ -27,9 +27,9 @@ namespace aiprovider_datacurso\output;
  */
 final class config_page_test extends \advanced_testcase {
     /**
-     * The tab links to the Moodle settings page of the provider and to the plugins list, and holds no form.
+     * The tab only links to the Moodle settings page of the provider, in a new browser tab, and holds no form.
      */
-    public function test_tab_links_to_the_provider_settings_and_the_plugins_list(): void {
+    public function test_tab_links_only_to_the_provider_settings_in_a_new_tab(): void {
         global $PAGE;
         $this->resetAfterTest();
         $this->setAdminUser();
@@ -38,7 +38,11 @@ final class config_page_test extends \advanced_testcase {
         $html = $PAGE->get_renderer('core')->render(new config_page());
 
         $this->assertStringContainsString('/admin/settings.php?section=aiprovider_datacurso', $html);
-        $this->assertStringContainsString('tab=pluginslist', $html);
+        $this->assertMatchesRegularExpression(
+            '~<a[^>]+href="[^"]*section=aiprovider_datacurso"[^>]*target="_blank"[^>]*rel="noopener noreferrer"~',
+            $html
+        );
+        $this->assertStringNotContainsString('tab=pluginslist', $html);
         $this->assertStringNotContainsString('<form', $html);
     }
 

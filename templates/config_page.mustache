@@ -17,8 +17,8 @@
 {{!
     @template aiprovider_datacurso/config_page
 
-    Configuration tab of the provider reports: whether the provider is enabled, a button to the Moodle settings
-    page of the provider (license key and limits of its own actions) and where the limits of each plugin are.
+    Configuration tab of the provider reports: whether the provider is enabled and a button that opens the Moodle
+    settings page of the provider (license key and limits of its own actions) in a new browser tab.
 
     Classes required for JS:
     * none
@@ -29,7 +29,6 @@
     Context variables required for this template:
     * providerenabled bool - Whether the Datacurso AI provider is enabled in Moodle.
     * settingsurl string - Moodle settings page of the provider.
-    * pluginsdesc string - Text, with a link, saying that the limits of each plugin are on its settings page.
     * providersurl string - Moodle page where AI providers are enabled.
     * disabledmessage string - Warning shown when the provider is disabled, with a link to providersurl.
 
@@ -37,7 +36,6 @@
     {
         "providerenabled": false,
         "settingsurl": "https://example.org/admin/settings.php?section=aiprovider_datacurso",
-        "pluginsdesc": "The limits of each Datacurso plugin are configured in its own settings page.",
         "providersurl": "https://example.org/admin/settings.php?section=aiprovider",
         "disabledmessage": "The Datacurso AI provider is disabled."
     }
@@ -51,7 +49,6 @@
     {{/providerenabled}}
     <p>{{#str}}config_provider_desc, aiprovider_datacurso{{/str}}</p>
     <p>
-        <a class="btn btn-primary" href="{{settingsurl}}">{{#str}}config_open_settings, aiprovider_datacurso{{/str}}</a>
+        <a class="btn btn-primary" href="{{settingsurl}}" target="_blank" rel="noopener noreferrer">{{#str}}config_open_settings, aiprovider_datacurso{{/str}}</a>
     </p>
-    <p>{{{pluginsdesc}}}</p>
 </div>

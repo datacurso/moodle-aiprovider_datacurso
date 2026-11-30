@@ -48,7 +48,6 @@ $string['chart_tokens_by_day'] = 'Consommation de crédits par jour';
 $string['chart_tokens_by_month'] = 'Nombre de crédits consommés par mois';
 $string['config_heading'] = 'Configuration';
 $string['config_open_settings'] = 'Ouvrir les paramètres du fournisseur';
-$string['config_plugins_desc'] = 'Les limites de chaque plugin Datacurso se configurent dans sa propre page de paramètres, depuis la <a href="{$a->url}">liste des plugins</a>.';
 $string['config_provider_desc'] = 'La clé de licence et les limites des actions propres de texte et d\'image du fournisseur se configurent dans la page de paramètres du fournisseur dans Moodle.';
 $string['config_provider_disabled'] = 'Le fournisseur d\'IA Datacurso est désactivé. La clé de licence ne suffit pas : un administrateur doit activer le fournisseur dans <a href="{$a->url}">Administration du site > IA > Fournisseurs d\'IA</a>.';
 $string['config_provider_enabled'] = 'Le fournisseur d\'IA Datacurso est activé.';
