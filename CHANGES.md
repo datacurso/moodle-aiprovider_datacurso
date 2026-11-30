@@ -7,6 +7,8 @@
 ### Added
 - **Names for the actions of a course created from a template**
   The credit consumption history showed the raw paths `/course-template/execute` and `/course-template/regenerate`. They now read "Create a course from a template with AI" and "Apply the requested changes to a course from a template with AI", in every language of the plugin. The name of the course is part of its generation and is never shown as a consumption of its own.
+- **Names for the start and the image choice of a course created from a template**
+  The course service now reports a template run as `/course-template/start` (reading the material and the questions before generating) and `/course-template/execute_image` or `/course-template/execute_noimage` (the generation, with or without images), like the full course. They read "Prepare a course from a template with AI (reading the material and questions)", "Create a course from a template with AI (with images)" and "Create a course from a template with AI (without images)" in every language of the plugin. `/course-template/execute` keeps its name for the history recorded before.
 
 ## [1.7.1]
 
