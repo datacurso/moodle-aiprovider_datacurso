@@ -302,6 +302,18 @@ class provider extends \core_ai\provider {
             ['id' => '/course/start', 'name' => get_string('generate_plan_course', 'aiprovider_datacurso')],
             ['id' => '/course-template/execute', 'name' => get_string('generate_template_course', 'aiprovider_datacurso')],
             [
+                'id' => '/course-template/execute_image',
+                'name' => get_string('generate_template_course_image', 'aiprovider_datacurso'),
+            ],
+            [
+                'id' => '/course-template/execute_noimage',
+                'name' => get_string('generate_template_course_noimage', 'aiprovider_datacurso'),
+            ],
+            [
+                'id' => '/course-template/start',
+                'name' => get_string('generate_template_course_start', 'aiprovider_datacurso'),
+            ],
+            [
                 'id' => '/course-template/regenerate',
                 'name' => get_string('generate_template_course_changes', 'aiprovider_datacurso'),
             ],
