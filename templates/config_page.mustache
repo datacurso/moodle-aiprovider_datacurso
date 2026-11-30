@@ -1,0 +1,54 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template aiprovider_datacurso/config_page
+
+    Configuration tab of the provider reports: whether the provider is enabled and a button that opens the Moodle
+    settings page of the provider (license key and limits of its own actions) in a new browser tab.
+
+    Classes required for JS:
+    * none
+
+    Data attributes required for JS:
+    * none
+
+    Context variables required for this template:
+    * providerenabled bool - Whether the Datacurso AI provider is enabled in Moodle.
+    * settingsurl string - Moodle settings page of the provider.
+    * providersurl string - Moodle page where AI providers are enabled.
+    * disabledmessage string - Warning shown when the provider is disabled, with a link to providersurl.
+
+    Example context (json):
+    {
+        "providerenabled": false,
+        "settingsurl": "https://example.org/admin/settings.php?section=aiprovider_datacurso",
+        "providersurl": "https://example.org/admin/settings.php?section=aiprovider",
+        "disabledmessage": "The Datacurso AI provider is disabled."
+    }
+}}
+<div data-region="aiprovider_datacurso/config">
+    {{#providerenabled}}
+        <div class="alert alert-success" role="status">{{#str}}config_provider_enabled, aiprovider_datacurso{{/str}}</div>
+    {{/providerenabled}}
+    {{^providerenabled}}
+        <div class="alert alert-warning" role="alert">{{{disabledmessage}}}</div>
+    {{/providerenabled}}
+    <p>{{#str}}config_provider_desc, aiprovider_datacurso{{/str}}</p>
+    <p>
+        <a class="btn btn-primary" href="{{settingsurl}}" target="_blank" rel="noopener noreferrer">{{#str}}config_open_settings, aiprovider_datacurso{{/str}}</a>
+    </p>
+</div>

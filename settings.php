@@ -61,14 +61,51 @@ if ($hassiteconfig) {
         );
         $settings->add($licensekey);
 
-        // Per-plugin rate limit settings now live in the dedicated Configuration page
-        // (Datacurso AI Provider → Configuration), which is the single source of truth.
+        // The limits of each suite plugin live on its own settings page (plugins list). Only the provider's own
+        // text and image actions are limited here, next to the license key.
         $settings->add(new admin_setting_description(
             'aiprovider_datacurso/ratelimits_moved',
             new lang_string('ratelimits_heading', 'aiprovider_datacurso'),
             new lang_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
-                'url' => (new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'config']))->out(),
+                'url' => (new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
             ])
+        ));
+
+        $settings->add(new admin_setting_heading(
+            'aiprovider_datacurso/providerlimits',
+            new lang_string('providerlimits_heading', 'aiprovider_datacurso'),
+            ''
+        ));
+
+        // Credit limit: counted by the Datacurso service after the AI answers.
+        $settings->add(new admin_setting_heading(
+            'aiprovider_datacurso/providercreditlimit',
+            new lang_string('pluginsettings_creditlimit_heading', 'aiprovider_datacurso'),
+            new lang_string('pluginsettings_creditlimit_desc', 'aiprovider_datacurso')
+        ));
+        $settings->add(new admin_setting_configcheckbox(
+            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_enable',
+            new lang_string('ratelimit_enable', 'aiprovider_datacurso'),
+            new lang_string('ratelimit_enable_help', 'aiprovider_datacurso'),
+            0
+        ));
+        $settings->add(new admin_setting_configtext(
+            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_limit',
+            new lang_string('ratelimit_limit', 'aiprovider_datacurso'),
+            new lang_string('ratelimit_limit_help', 'aiprovider_datacurso'),
+            \aiprovider_datacurso\provider::get_default_window_limit('aiprovider_datacurso'),
+            PARAM_INT
+        ));
+        $settings->add(new \aiprovider_datacurso\admin_setting_ratelimit_window(
+            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_window',
+            new lang_string('ratelimit_window', 'aiprovider_datacurso'),
+            new lang_string('ratelimit_window_help', 'aiprovider_datacurso')
+        ));
+        $settings->add(new \aiprovider_datacurso\admin_setting_credit_per_action(
+            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_creditperaction',
+            new lang_string('ratelimit_creditperaction', 'aiprovider_datacurso'),
+            new lang_string('ratelimit_creditperaction_help', 'aiprovider_datacurso'),
+            'aiprovider_datacurso'
         ));
     }
 

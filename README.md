@@ -193,10 +193,27 @@ From the same configuration page of the **Datacurso AI Provider**, you can enabl
 
 ## Consumption limits and credits per action
 
-The **Configuration** tab of the provider lets an administrator limit, per service, the credits a user can consume in a
-time window. Each service also declares how many credits each of its actions consumes; the provider sends that value to
-the token manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
-consumption of an action: the real charge is still calculated by the token manager.
+The **Configuration** tab of the reports page shows whether the provider is enabled and points to the settings page of the provider (license key and the credit limit of its own actions). The limits are configured per plugin, on the settings page of each Datacurso plugin (`Reports > Datacurso AI reports`,
+**Plugins** tab, **Settings** link of the plugin). The limits of the provider's own text and image actions are on the
+provider settings page, next to the license key. The license key is only there. Changing them needs the
+`aiprovider/datacurso:manageconfig` capability.
+
+Two independent limits exist per plugin. Each applies per user within a time window (minutes, hours or days), and the one
+reached first blocks the request:
+
+- **Credit limit.** The credits a user can consume in the window. The token manager counts them after the AI answers.
+  Each service also declares how many credits each of its actions consumes; the provider sends that value to the token
+  manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
+  consumption of an action: the real charge is still calculated by the token manager. A credit limit of 0 is unlimited.
+- **Request limit** (Share Certificate AI only for now). The requests a user can send in the window (off by default, 10 per hour once enabled, at least 1).
+  Moodle counts them before each request is sent, under a lock, so simultaneous requests of one user cannot exceed it.
+  Every request counts, even one that later fails. When the limit is reached the request is not sent and the user sees the
+  same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited. If the
+  counter cannot be locked the request is refused. The request limit stays in Moodle and is not sent to the services.
+
+When both are enabled and they contradict, the settings page warns (saving is still allowed): if the request limit allows
+more credits per window than the credit limit, the credit limit applies first once enough credits are spent; if it allows
+fewer, the credit limit can never be reached and the request limit always applies first.
 
 Jedomi (`local_jedomi`) has one value per action, 2 credits each by default. The provider tells the action from the
 route Jedomi calls, so Jedomi needs no extra parameter:
@@ -300,6 +317,10 @@ operation by site, pseudonym and plugin, which the plugins that send it data inv
 does. The other services do not store the data they receive.
 
 ### What the token manager service keeps per user
+
+The request limit is counted in Moodle, in the table `aiprovider_datacurso_reqlimit` (user, service, start of the window,
+number of requests and time of the last change). The privacy API exports and deletes it with the rest of the user's data.
+Nothing of it is sent to the services.
 
 The token manager service, which applies the per-user consumption limits and reports consumption to the shop, keeps one
 record (in its MongoDB collection `ratelimit`) per license key, site, user pseudonym and service, with the start of the current window, the credits used in it

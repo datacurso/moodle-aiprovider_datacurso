@@ -21,7 +21,8 @@
  * Datacurso AI Provider plugin. It renders tabs for:
  * - AI consumption history
  * - General usage report
- * - Installed plugins list
+ * - Installed plugins list (each plugin links to its own settings page)
+ * - Configuration (where the license key and the limits are configured)
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -38,35 +39,20 @@ require_capability('aiprovider/datacurso:viewreports', $context);
 
 // Get the current tab parameter. Consumption history is the default landing tab.
 $tab = optional_param('tab', 'consumption', PARAM_ALPHAEXT);
+// An unknown tab shows the consumption history.
+if (!in_array($tab, ['consumption', 'generalreport', 'pluginslist', 'config'], true)) {
+    $tab = 'consumption';
+}
 
-// Set up page context and layout. The tab is part of the page URL so that the configuration
-// form posts back to its own tab and the post-save redirect returns to it; without it the
-// submission would fall back to the default tab and the save branch would never run.
+// Set up page context and layout.
 $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => $tab]));
 $PAGE->set_pagelayout('report');
 $PAGE->set_title(get_string('reportspagetitle', 'aiprovider_datacurso'));
 
-// Process the configuration form BEFORE any output so we can redirect after saving.
-// Viewing the reports is not enough to change the configuration: the write capability is
-// checked before the form is built, so a reports-only user neither sees it nor can post to it.
-$configform = null;
+// Viewing the reports is not enough to open the configuration tab: it needs the write capability.
 if ($tab === 'config') {
-    \aiprovider_datacurso\form\config_form::require_manage_capability();
-    $configform = new \aiprovider_datacurso\form\config_form($PAGE->url);
-    if ($configform->is_cancelled()) {
-        redirect($PAGE->url);
-    } else if ($data = $configform->get_data()) {
-        \aiprovider_datacurso\form\config_form::save($data);
-        redirect(
-            $PAGE->url,
-            get_string('config_saved', 'aiprovider_datacurso'),
-            null,
-            \core\output\notification::NOTIFY_SUCCESS
-        );
-    } else {
-        $configform->set_data(\aiprovider_datacurso\form\config_form::current_data());
-    }
+    \aiprovider_datacurso\local\plugin_settings::require_manage_capability();
 }
 
 // Define tabs for navigation.
@@ -89,7 +75,7 @@ $tabs[] = new tabobject(
     get_string('link_listplugings', 'aiprovider_datacurso')
 );
 
-if (\aiprovider_datacurso\form\config_form::can_manage()) {
+if (\aiprovider_datacurso\local\plugin_settings::can_manage()) {
     $tabs[] = new tabobject(
         'config',
         new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'config']),
@@ -110,9 +96,9 @@ echo $OUTPUT->tabtree($tabs, $tab);
 // Load tab content.
 switch ($tab) {
     case 'config':
-        // Render the per-plugin rate limit configuration form (native moodleform).
+        // No form: points to the Moodle settings page of the provider and to the settings page of each plugin.
         echo $OUTPUT->heading(get_string('config_heading', 'aiprovider_datacurso'));
-        $configform->display();
+        echo $OUTPUT->render(new \aiprovider_datacurso\output\config_page());
         break;
 
     case 'consumption':

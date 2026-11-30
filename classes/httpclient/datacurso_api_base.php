@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\transport_policy;
 
 require_once($CFG->libdir . '/filelib.php');
@@ -352,6 +353,18 @@ class datacurso_api_base {
             throw $e;
         }
 
+        // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches the
+        // caller as the same rate limit error the service gives when its credit limit is exceeded.
+        $resetat = request_limiter::consume_for_path($path, $this->get_limited_userid($payload));
+        if ($resetat > 0) {
+            $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', userdate(
+                $resetat,
+                get_string('strftimedatetime', 'langconfig')
+            ));
+            $audit->refused($e);
+            throw $e;
+        }
+
         $httpstatus = 0;
         try {
             $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
@@ -363,6 +376,22 @@ class datacurso_api_base {
         $audit->succeeded($httpstatus);
 
         return $result;
+    }
+
+    /**
+     * User whose requests the request limit counts: the numeric user a consumer plugin names in the payload, else
+     * the current user. 0 when there is none (cli, cron), which is not limited.
+     *
+     * @param mixed $payload Data for request.
+     * @return int
+     */
+    private function get_limited_userid($payload): int {
+        global $USER;
+        $named = is_array($payload) ? ($payload['userid'] ?? null) : null;
+        if (is_numeric($named) && (int) $named > 0) {
+            return (int) $named;
+        }
+        return (int) ($USER->id ?? 0);
     }
 
     /**

@@ -195,14 +195,37 @@ final class plugin_settings_test extends \advanced_testcase {
         $this->assertTrue(plugin_settings::is_enabled('local_forum_ai'));
     }
     /**
-     * A plugin has settings beyond "Enabled" only when it ships an extension.
+     * Every suite plugin has a settings page (its limits), and so does a plugin that ships an extension.
      *
-     * S5: the plugins tab links to the settings page only when there is something to configure.
+     * S5: the plugins tab links to the settings page of every installed plugin.
      */
-    public function test_has_settings_only_for_plugins_with_an_extension(): void {
+    public function test_has_settings_for_every_suite_plugin_and_for_extensions(): void {
+        foreach (array_keys(suite_plugins::get_all()) as $component) {
+            $this->assertTrue(plugin_settings::has_settings($component), $component);
+        }
         $this->assertTrue(plugin_settings::has_settings('local_fakesuite'));
         $this->assertFalse(plugin_settings::has_settings('local_fakeother'));
-        $this->assertFalse(plugin_settings::has_settings('local_forum_ai'));
+        $this->assertFalse(plugin_settings::has_settings('mod_forum'));
+    }
+
+    /**
+     * Only a user with manageconfig may change the configuration.
+     */
+    public function test_can_manage_needs_the_manageconfig_capability(): void {
+        $this->resetAfterTest();
+
+        $this->setUser($this->getDataGenerator()->create_user());
+        $this->assertFalse(plugin_settings::can_manage());
+        try {
+            plugin_settings::require_manage_capability();
+            $this->fail('A user without manageconfig must be refused.');
+        } catch (\required_capability_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+
+        $this->setAdminUser();
+        $this->assertTrue(plugin_settings::can_manage());
+        plugin_settings::require_manage_capability();
     }
 
     /**
