@@ -226,6 +226,17 @@ Any other Jedomi route (such as `/jedomi/v1/files/extract`, which is not billed)
 value saved before version 2.3.0 (`ratelimit_local_jedomi_credit_default`) keeps applying to every Jedomi action, and
 prefills every Jedomi action of the provider form, until the form is saved again.
 
+### Request limit
+
+The credit limit is counted by the Datacurso service after the AI answers, so a user who sends many requests at the same
+time can exceed it. For Share Certificate AI (`local_socialcert`) the provider instance form has a second, independent
+limit in the same section: the **request limit** (off by default; requests per window, 10 by default and at least 1, and
+a window in minutes, hours or days). Moodle counts it before each request is sent, under a lock, so simultaneous
+requests of one user cannot exceed it. Every request counts, even one that later fails, and a refused request is not
+sent: it fails with the same "rate limit exceeded, try again on ..." error the service gives. The counters are kept in
+the table `aiprovider_datacurso_reqlimit` (declared, exported and deleted by the Privacy API) and never leave Moodle.
+Requests without a user (cli, cron) and the other services are not limited.
+
 ## Actions
 
 From the same configuration page of the **Datacurso AI Provider**, you can enable and customize the following Moodle AI-powered actions, seamlessly integrated with Moodle’s native capabilities:

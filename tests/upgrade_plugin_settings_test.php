@@ -40,11 +40,14 @@ final class upgrade_plugin_settings_test extends \advanced_testcase {
      * S4: no site changes state when it upgrades.
      */
     public function test_upgrade_copies_the_enabled_flag_of_each_plugin(): void {
+        global $DB;
         $this->resetAfterTest();
 
         set_config('enableforumai', '0', 'local_forum_ai');
         set_config('enabled', '0', 'local_jedomi');
         set_config('enableai', '1', 'local_socialcert');
+        // A site coming from before the request limit has no counters table: the last step creates it.
+        $DB->get_manager()->drop_table(new \xmldb_table('aiprovider_datacurso_reqlimit'));
         set_config('version', 2026102800, 'aiprovider_datacurso');
 
         $this->assertTrue(xmldb_aiprovider_datacurso_upgrade(2026102800));
@@ -55,5 +58,7 @@ final class upgrade_plugin_settings_test extends \advanced_testcase {
         $this->assertTrue(plugin_settings::is_enabled('local_coursegen'));
         // Later steps also run, so the savepoint of this step is reached or passed.
         $this->assertGreaterThanOrEqual(2026102900, (int) get_config('aiprovider_datacurso', 'version'));
+        // The upgrade ends with the request limit counters table (2026113000).
+        $this->assertTrue($DB->get_manager()->table_exists('aiprovider_datacurso_reqlimit'));
     }
 }

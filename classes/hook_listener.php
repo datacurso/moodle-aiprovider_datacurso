@@ -146,6 +146,10 @@ class hook_listener {
             $mform->hideIf("ratelimit_{$sid}_window", "ratelimit_{$sid}_enable", 'eq', 0);
 
             self::add_credit_per_action_fields($mform, $sid, $config);
+
+            if (\aiprovider_datacurso\local\request_limiter::is_supported($sid)) {
+                self::add_request_limit_fields($mform, $sid);
+            }
         }
 
         $mform->addElement(
@@ -248,6 +252,76 @@ class hook_listener {
             // validated client-side, mirroring the 4.5 form's "positive integer" check.
             $mform->addRule($field, get_string('err_positiveint', 'form'), 'regex', '/^[1-9]\d*$/', 'client');
         }
+    }
+
+    /**
+     * Add the request limit of a service: enable, requests per window and window.
+     *
+     * Unlike the credit limit, which the Datacurso service counts, this limit is counted by Moodle before each
+     * request is sent ({@see \aiprovider_datacurso\local\request_limiter}); the values never leave Moodle. They are
+     * stored in the instance config as `ratelimit_{sid}_requests_enable|limit|window_value|window_unit`. Only the
+     * services in request_limiter::SUPPORTED_SERVICES get these fields.
+     *
+     * The core instance form has no server-side validation seam for hook-added fields, so "at least 1" is
+     * validated in the browser and normalised again when the settings are read
+     * ({@see \aiprovider_datacurso\local\limit_settings::get_request_settings()}).
+     *
+     * @param \MoodleQuickForm $mform
+     * @param string $sid Service identifier.
+     */
+    private static function add_request_limit_fields(\MoodleQuickForm $mform, string $sid): void {
+        $prefix = "ratelimit_{$sid}_requests";
+
+        $mform->addElement(
+            'static',
+            "{$prefix}_head",
+            \html_writer::tag(
+                'strong',
+                get_string('pluginsettings_requestlimit_heading', 'aiprovider_datacurso'),
+                ['class' => 'h5']
+            ),
+            \html_writer::tag(
+                'span',
+                get_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso'),
+                ['class' => 'text-muted']
+            )
+        );
+
+        $mform->addElement(
+            'advcheckbox',
+            "{$prefix}_enable",
+            get_string('requestlimit_enable', 'aiprovider_datacurso')
+        );
+        $mform->setType("{$prefix}_enable", PARAM_BOOL);
+        $mform->addHelpButton("{$prefix}_enable", 'requestlimit_enable', 'aiprovider_datacurso');
+
+        $mform->addElement(
+            'text',
+            "{$prefix}_limit",
+            get_string('requestlimit_limit', 'aiprovider_datacurso'),
+            ['size' => 10]
+        );
+        $mform->setType("{$prefix}_limit", PARAM_INT);
+        $mform->setDefault("{$prefix}_limit", \aiprovider_datacurso\local\limit_settings::DEFAULT_REQUEST_LIMIT);
+        $mform->addHelpButton("{$prefix}_limit", 'requestlimit_limit', 'aiprovider_datacurso');
+        $mform->addRule("{$prefix}_limit", get_string('err_positiveint', 'form'), 'regex', '/^[1-9]\d*$/', 'client');
+        $mform->hideIf("{$prefix}_limit", "{$prefix}_enable", 'eq', 0);
+
+        $options = [];
+        foreach (\aiprovider_datacurso\local\limit_settings::UNITS as $unit) {
+            $options[$unit] = get_string($unit);
+        }
+        $window = [
+            $mform->createElement('text', "{$prefix}_window_value", '', ['size' => 5]),
+            $mform->createElement('select', "{$prefix}_window_unit", '', $options),
+        ];
+        $mform->addGroup($window, "{$prefix}_window", get_string('requestlimit_window', 'aiprovider_datacurso'), ' ', false);
+        $mform->setType("{$prefix}_window_value", PARAM_INT);
+        $mform->setType("{$prefix}_window_unit", PARAM_ALPHANUMEXT);
+        $mform->setDefault("{$prefix}_window_value", 1);
+        $mform->setDefault("{$prefix}_window_unit", 'hours');
+        $mform->addHelpButton("{$prefix}_window", 'requestlimit_window', 'aiprovider_datacurso');
+        $mform->hideIf("{$prefix}_window", "{$prefix}_enable", 'eq', 0);
     }
 
     /**

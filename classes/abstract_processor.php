@@ -18,6 +18,7 @@ namespace aiprovider_datacurso;
 
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
 use core_ai\process_base;
@@ -150,6 +151,16 @@ abstract class abstract_processor extends process_base {
         } catch (\moodle_exception $e) {
             $audit->refused($e);
             return $this->error_response(500, get_string('insecuretransport', 'aiprovider_datacurso'));
+        }
+
+        // The per-user request limit is counted here, before anything is sent: a refusal reaches the caller as the
+        // same rate limit error the service gives, and nothing leaves Moodle.
+        $resetat = request_limiter::consume_for_path($path, (int) ($this->action->get_configuration('userid') ?? $USER->id));
+        if ($resetat > 0) {
+            $message = request_limiter::get_refusal_message($resetat);
+            $audit->refused(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso'));
+            $this->apierrorcode = 'error_ratelimit_exceeded';
+            return $this->error_response(403, $message);
         }
 
         try {

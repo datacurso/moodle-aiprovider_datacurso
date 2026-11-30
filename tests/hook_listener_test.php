@@ -340,4 +340,34 @@ final class hook_listener_test extends \advanced_testcase {
             $this->assertEquals(2, $mform->getElement('ratelimit_local_jedomi_credit_chat')->getValue(), (string) $id);
         }
     }
+
+    /**
+     * Only the services that support the request limit get its fields, with the defaults of the 4.5 line.
+     */
+    public function test_request_limit_fields_exist_only_for_supported_services(): void {
+        $mform = $this->dispatch();
+
+        foreach (provider::get_services() as $service) {
+            $sid = $service['id'];
+            $supported = \aiprovider_datacurso\local\request_limiter::is_supported($sid);
+            foreach (['enable', 'limit', 'window'] as $suffix) {
+                $this->assertSame(
+                    $supported,
+                    $mform->elementExists("ratelimit_{$sid}_requests_{$suffix}"),
+                    "Request limit field {$suffix} of {$sid}"
+                );
+            }
+        }
+
+        $this->assertEquals(
+            \aiprovider_datacurso\local\limit_settings::DEFAULT_REQUEST_LIMIT,
+            $mform->getElement('ratelimit_local_socialcert_requests_limit')->getValue()
+        );
+        $elements = [];
+        foreach ($mform->getElement('ratelimit_local_socialcert_requests_window')->getElements() as $element) {
+            $elements[$element->getName()] = $element;
+        }
+        $this->assertEquals(1, $elements['ratelimit_local_socialcert_requests_window_value']->getValue());
+        $this->assertArrayHasKey('ratelimit_local_socialcert_requests_window_unit', $elements);
+    }
 }
