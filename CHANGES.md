@@ -1,3 +1,25 @@
+## [Unreleased]
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
+
+### Added
+- **Per-user request limit, enforced inside Moodle before the request is sent (Mindfree SOCIALCERT-SEC-002-RESIDUAL-001)**
+  The credit limit is counted by the Datacurso service after the AI answers, so a user who sent many requests at the same time could exceed it (with a limit of 1, ten simultaneous requests all passed). Every service now also has a request limit, off by default: `ratelimit_{service}_requests_enable`, `ratelimit_{service}_requests_limit` (10 by default, at least 1) and `ratelimit_{service}_requests_window` (JSON `{"value": int, "unit": "minutes|hours|days"}`, one hour by default, at least 1). New class `\aiprovider_datacurso\local\request_limiter` counts each request of a user and service before it leaves Moodle, in the single place of each outbound path (`datacurso_api_base::dispatch()` for the plugins, including `request_raw()`, and `abstract_processor::query_ai_api()` for the core AI actions). The counter of a user and service is read and updated under a Moodle lock (`\core\lock\lock_config::get_lock_factory('aiprovider_datacurso')`), so parallel requests cannot overtake it; if the lock cannot be obtained the request is refused (fail closed). A request that is refused is not sent and reaches the caller as the same "rate limit exceeded, try again on <date>" error the service gives (`moodle_exception` `error_ratelimit_exceeded` for the plugins, errorcode 403 for the core actions), with the end of the window as the date. The count is taken before sending, so a request that later fails still counts. Requests without a user (cli, cron) and to a path no service claims are not limited. New table `aiprovider_datacurso_reqlimit` (userid, service, windowstart, requests, timemodified; unique index on userid and service) with its upgrade step, and its declaration, export and deletion in the Privacy API. The request limit stays in Moodle: it is not sent to the services. Backed by `request_limiter_test`, `limit_settings_test`, `request_limit_enforcement_test`, `privacy_reqlimit_test` and `plugin_settings_form_test`
+- **Warning when the credit limit and the request limit of a plugin contradict**
+  The settings page of a plugin shows a warning (saving is never blocked) when both limits are on and the request limit allows more credits per window than the credit limit (the credit limit applies first once enough credits are spent) or fewer (the credit limit can never be reached, the request limit always applies first). Both windows are normalised to the credit window and the most a user can spend is the number of requests times the highest credit cost of an action of the plugin (`\aiprovider_datacurso\local\limit_consistency`). Backed by `limit_consistency_test`
+- **The limits of the provider's own text and image actions are on the provider settings page**
+  The settings page of the provider (`Site administration > General > AI > AI providers > Datacurso`) now holds, next to the license key, the credit limit and the request limit of the provider's own actions (`aiprovider_datacurso` service), with the same config names as before. Backed by `settings_test`
+
+### Changed
+- **Every suite plugin has its own settings page with its limits**
+  The settings page of a plugin (`admin/plugin_settings.php?component=...`) now shows, for every installed suite plugin and not only for those that ship an extension, "Enabled", the credit limit (enable, credits per window, window and credits per action, with the same config names, defaults and validation the Configuration tab had), the request limit and, where the plugin ships one, the fields of its settings extension (Jedomi keeps its fields). The plugins tab links to it for every installed plugin. `can_manage()` and `require_manage_capability()` moved from `config_form` to `\aiprovider_datacurso\local\plugin_settings`. The `aiprovider/datacurso:manageconfig` capability now covers the license key page and the limits of each plugin. Backed by `plugin_settings_form_test`, `plugin_settings_test`, `suite_plugins_test` and `access_control_test`
+- **The license key is only on the provider settings page**
+  The license key is no longer a field of any other form. The description of the provider settings page now points to the plugins list for the limits of each plugin.
+
+### Removed
+- **The "Configuration" tab of the reports page**
+  The tab and `\aiprovider_datacurso\form\config_form` are gone, with the strings `config_desc`, `config_heading`, `config_saved`, `link_config` and `ratelimits_heading_desc`. `report_sections.php?tab=config` (an old bookmark) shows the consumption history. The stored values are untouched: the credit limit keeps its config names.
+
 ## [1.9.0] - 2026-11-19
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.
