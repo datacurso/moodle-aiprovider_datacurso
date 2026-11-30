@@ -22,6 +22,7 @@
  * - AI consumption history
  * - General usage report
  * - Installed plugins list (each plugin links to its own settings page)
+ * - Configuration (where the license key and the limits are configured)
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -38,9 +39,8 @@ require_capability('aiprovider/datacurso:viewreports', $context);
 
 // Get the current tab parameter. Consumption history is the default landing tab.
 $tab = optional_param('tab', 'consumption', PARAM_ALPHAEXT);
-// The former configuration tab no longer exists (limits live on each plugin's settings page); any unknown tab,
-// such as an old bookmark of that one, shows the consumption history.
-if (!in_array($tab, ['consumption', 'generalreport', 'pluginslist'], true)) {
+// An unknown tab shows the consumption history.
+if (!in_array($tab, ['consumption', 'generalreport', 'pluginslist', 'config'], true)) {
     $tab = 'consumption';
 }
 
@@ -49,6 +49,11 @@ $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => $tab]));
 $PAGE->set_pagelayout('report');
 $PAGE->set_title(get_string('reportspagetitle', 'aiprovider_datacurso'));
+
+// Viewing the reports is not enough to open the configuration tab: it needs the write capability.
+if ($tab === 'config') {
+    \aiprovider_datacurso\local\plugin_settings::require_manage_capability();
+}
 
 // Define tabs for navigation.
 $tabs = [];
@@ -70,6 +75,14 @@ $tabs[] = new tabobject(
     get_string('link_listplugings', 'aiprovider_datacurso')
 );
 
+if (\aiprovider_datacurso\local\plugin_settings::can_manage()) {
+    $tabs[] = new tabobject(
+        'config',
+        new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'config']),
+        get_string('link_config', 'aiprovider_datacurso')
+    );
+}
+
 // Render page header and navigation.
 echo $OUTPUT->header();
 
@@ -82,6 +95,12 @@ echo $OUTPUT->tabtree($tabs, $tab);
 
 // Load tab content.
 switch ($tab) {
+    case 'config':
+        // No form: points to the Moodle settings page of the provider and to the settings page of each plugin.
+        echo $OUTPUT->heading(get_string('config_heading', 'aiprovider_datacurso'));
+        echo $OUTPUT->render(new \aiprovider_datacurso\output\config_page());
+        break;
+
     case 'consumption':
         // Sync the local mirror from the external API, then render the Report Builder system report.
         \aiprovider_datacurso\local\sync\consumption_sync::sync();

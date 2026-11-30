@@ -21,19 +21,21 @@ Feature: Configure the credit limit and the request limit of a plugin
     And the field "creditlimit_windowvalue" matches value "2"
     And the field "creditperaction[course_image]" matches value "1800"
 
-  Scenario: Enable the request limit, set its values and persist them
+  Scenario: Enable the request limit of Share Certificate AI, set its values and persist them
+    Given I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=local_socialcert"
     When I set the field "requestlimit_enable" to "1"
     And I set the field "requestlimit_limit" to "3"
     And I set the field "requestlimit_windowvalue" to "2"
     And I set the field "requestlimit_windowunit" to "days"
     And I press "Save changes"
     Then I should see "have been saved"
-    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=local_coursegen"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=local_socialcert"
     Then the field "requestlimit_limit" matches value "3"
     And the field "requestlimit_windowvalue" matches value "2"
     And the field "requestlimit_windowunit" matches value "Days"
 
   Scenario: The request limit must be at least 1
+    Given I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=local_socialcert"
     When I set the field "requestlimit_enable" to "1"
     And I set the field "requestlimit_limit" to "0"
     And I press "Save changes"
@@ -42,20 +44,24 @@ Feature: Configure the credit limit and the request limit of a plugin
   Scenario: The settings page of a plugin does not ask for the license key
     Then I should not see "License key"
 
+  Scenario: Only Share Certificate AI has a request limit
+    Then I should not see "Request limit"
+    And I should see "Credit limit"
+
   @javascript
   Scenario: Disabling a limit hides its dependent fields
-    Given I set the field "creditlimit_enable" to "1"
+    Given I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=local_socialcert"
+    And I set the field "creditlimit_enable" to "1"
     And I set the field "requestlimit_enable" to "1"
     Then "creditlimit_limit" "field" should be visible
     And "requestlimit_limit" "field" should be visible
     When I set the field "creditlimit_enable" to "0"
     And I set the field "requestlimit_enable" to "0"
     Then "creditlimit_limit" "field" should not be visible
-    And "creditperaction[course_image]" "field" should not be visible
     And "requestlimit_limit" "field" should not be visible
 
   Scenario: The license key and the limits of the provider's own actions are on the provider settings page
     When I visit "/admin/settings.php?section=aiprovider_datacurso"
     Then I should see "License key"
-    And I should see "Request limit"
     And I should see "Credit limit"
+    And I should not see "Request limit"
