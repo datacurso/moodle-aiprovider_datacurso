@@ -242,20 +242,21 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * Jedomi keeps the fields of its extension next to its credit limit, and has no request limit.
+     * Jedomi has the credit limit and no request limit; when Jedomi is installed, its extension fields stay next to them.
+     *
+     * The fields of an extension are covered without Jedomi by test_form_adds_extension_fields_and_validation, so the
+     * Jedomi specific checks only run on sites where its extension class exists (CI installs the provider alone).
      */
     public function test_jedomi_extension_fields_work_next_to_the_limits(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
+        $hasjedomi = class_exists(\local_jedomi\aiprovider\settings_extension::class);
 
         $html = (new plugin_settings_form(null, ['component' => 'local_jedomi']))->render();
-        $this->assertStringContainsString('name="ai_timeout"', $html);
-        $this->assertStringContainsString('name="max_tokens"', $html);
         $this->assertStringNotContainsString('requestlimit', $html);
         $this->assertStringContainsString('name="creditperaction[chat]"', $html);
 
         $current = plugin_settings_form::current_data('local_jedomi');
-        $this->assertArrayHasKey('ai_timeout', $current);
         $this->assertArrayHasKey('creditlimit_limit', $current);
         $this->assertArrayNotHasKey('requestlimit_limit', $current);
 
@@ -270,10 +271,16 @@ final class plugin_settings_form_test extends \advanced_testcase {
             'requestlimit_limit' => 7,
         ]);
 
-        $this->assertSame('45', get_config('local_jedomi', 'ai_timeout'));
         $this->assertSame(7, limit_settings::get_credit_settings('local_jedomi')['limit']);
         // The request limit is only for the supported services: nothing of it is saved here.
         $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_jedomi_requests_enable'));
+
+        if ($hasjedomi) {
+            $this->assertStringContainsString('name="ai_timeout"', $html);
+            $this->assertStringContainsString('name="max_tokens"', $html);
+            $this->assertArrayHasKey('ai_timeout', $current);
+            $this->assertSame('45', get_config('local_jedomi', 'ai_timeout'));
+        }
     }
 
     /**
