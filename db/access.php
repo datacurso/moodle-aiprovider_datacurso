@@ -36,9 +36,9 @@ $capabilities = [
         ],
     ],
 
-    // Capability to change the license key and the per-service rate limits from the
-    // Configuration tab. Deliberately granted to no archetype: viewing the reports must not
-    // imply being able to change the site configuration.
+    // Capability to change the settings of the provider and of each Datacurso plugin in it: the license key
+    // (on the provider settings page) and the credit and request limits. Deliberately granted to no
+    // archetype: viewing the reports must not imply being able to change the site configuration.
     'aiprovider/datacurso:manageconfig' => [
         'riskbitmask' => RISK_CONFIG,
         'captype' => 'write',

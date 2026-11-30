@@ -16,6 +16,7 @@
 
 namespace aiprovider_datacurso\form;
 
+use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 
 defined('MOODLE_INTERNAL') || die();
@@ -101,7 +102,7 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        $this->assertSame(['component' => 'local_dttutor', 'enabled' => 1], plugin_settings_form::current_data('local_dttutor'));
+        $this->assertSame(1, plugin_settings_form::current_data('local_dttutor')['enabled']);
 
         plugin_settings_form::save('local_dttutor', (object) ['enabled' => 0]);
 
@@ -139,5 +140,180 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->assertStringContainsString('name="enabled"', $html);
         $this->assertStringNotContainsString('name="fakefield"', $html);
         $this->assertSame([], $plain->validation(['enabled' => 1], []));
+    }
+
+    /**
+     * The form shows the credit limit and the request limit of every plugin, and never the license key.
+     *
+     * The license key lives only on the settings page of the provider itself.
+     */
+    public function test_form_shows_both_limits_and_no_license_key(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render();
+
+        foreach (
+            [
+                'enabled',
+                'creditlimit_enable', 'creditlimit_limit', 'creditlimit_windowvalue', 'creditlimit_windowunit',
+                'creditperaction[default]',
+                'requestlimit_enable', 'requestlimit_limit', 'requestlimit_windowvalue', 'requestlimit_windowunit',
+            ] as $name
+        ) {
+            $this->assertStringContainsString('name="' . $name . '"', $html, $name);
+        }
+        $this->assertStringNotContainsString('licensekey', $html);
+    }
+
+    /**
+     * The numbers of both limits are validated: credit values may be 0 (unlimited), requests and windows need 1 or more.
+     */
+    public function test_validation_of_both_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $form = new plugin_settings_form(null, ['component' => 'local_socialcert']);
+
+        $errors = $form->validation([
+            'creditlimit_limit' => -5,
+            'creditlimit_windowvalue' => 0,
+            'creditperaction' => ['default' => -1],
+            'requestlimit_limit' => 0,
+            'requestlimit_windowvalue' => 0,
+        ], []);
+
+        foreach (
+            [
+                'creditlimit_limit', 'creditlimit_windowgroup', 'creditperaction[default]',
+                'requestlimit_limit', 'requestlimit_windowgroup',
+            ] as $name
+        ) {
+            $this->assertNotEmpty($errors[$name] ?? '', $name);
+        }
+
+        $this->assertSame([], $form->validation([
+            'creditlimit_limit' => 0,
+            'creditlimit_windowvalue' => 1,
+            'creditperaction' => ['default' => 0],
+            'requestlimit_limit' => 1,
+            'requestlimit_windowvalue' => 1,
+        ], []));
+    }
+
+    /**
+     * Saving stores both limits and reopening the form prefills them, with the config names of before.
+     *
+     * MDL-INT-001: persistence of the limits of a plugin.
+     */
+    public function test_save_and_reload_both_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $before = plugin_settings_form::current_data('local_socialcert');
+        $this->assertSame(0, $before['requestlimit_enable']);
+        $this->assertSame(0, $before['creditlimit_enable']);
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'enabled' => 1,
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 40,
+            'creditlimit_windowvalue' => 2,
+            'creditlimit_windowunit' => 'days',
+            'creditperaction' => ['default' => 4],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 3,
+            'requestlimit_windowvalue' => 30,
+            'requestlimit_windowunit' => 'minutes',
+        ]);
+
+        $this->assertSame('40', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_limit'));
+        $this->assertSame('3', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_limit'));
+
+        $current = plugin_settings_form::current_data('local_socialcert');
+        $this->assertSame(1, $current['creditlimit_enable']);
+        $this->assertSame(40, $current['creditlimit_limit']);
+        $this->assertSame(2, $current['creditlimit_windowvalue']);
+        $this->assertSame('days', $current['creditlimit_windowunit']);
+        $this->assertSame(['default' => 4], $current['creditperaction']);
+        $this->assertSame(1, $current['requestlimit_enable']);
+        $this->assertSame(3, $current['requestlimit_limit']);
+        $this->assertSame(30, $current['requestlimit_windowvalue']);
+        $this->assertSame('minutes', $current['requestlimit_windowunit']);
+    }
+
+    /**
+     * Jedomi keeps the fields of its extension next to the limits, and saving writes both.
+     */
+    public function test_jedomi_extension_fields_work_next_to_the_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_jedomi']))->render();
+        $this->assertStringContainsString('name="ai_timeout"', $html);
+        $this->assertStringContainsString('name="max_tokens"', $html);
+        $this->assertStringContainsString('name="requestlimit_limit"', $html);
+        $this->assertStringContainsString('name="creditperaction[chat]"', $html);
+
+        $current = plugin_settings_form::current_data('local_jedomi');
+        $this->assertArrayHasKey('ai_timeout', $current);
+        $this->assertArrayHasKey('requestlimit_limit', $current);
+
+        plugin_settings_form::save('local_jedomi', (object) [
+            'enabled' => 1,
+            'ai_timeout' => 45,
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 7,
+            'requestlimit_windowvalue' => 1,
+            'requestlimit_windowunit' => 'hours',
+        ]);
+
+        $this->assertSame('45', get_config('local_jedomi', 'ai_timeout'));
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 7, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            limit_settings::get_request_settings('local_jedomi')
+        );
+    }
+
+    /**
+     * Saving needs the manageconfig capability for the limits too, and writes nothing without it.
+     */
+    public function test_limits_are_not_saved_without_manageconfig(): void {
+        $this->resetAfterTest();
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        try {
+            plugin_settings_form::save('local_socialcert', (object) ['requestlimit_enable' => 1, 'requestlimit_limit' => 2]);
+            $this->fail('A user without manageconfig must not change the limits.');
+        } catch (\required_capability_exception $e) {
+            $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_enable'));
+        }
+    }
+
+    /**
+     * The settings page of a plugin warns when its two limits contradict, and saving is still allowed.
+     */
+    public function test_warning_when_the_limits_contradict(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->assertNull(plugin_settings_form::get_limit_warning('local_socialcert'));
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 10,
+            'creditlimit_windowvalue' => 1,
+            'creditlimit_windowunit' => 'hours',
+            'creditperaction' => ['default' => 3],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 2,
+            'requestlimit_windowvalue' => 1,
+            'requestlimit_windowunit' => 'hours',
+        ]);
+
+        $this->assertSame(
+            get_string('limitconflict_creditneverreached', 'aiprovider_datacurso'),
+            plugin_settings_form::get_limit_warning('local_socialcert')
+        );
+        $this->assertSame('2', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_limit'));
     }
 }

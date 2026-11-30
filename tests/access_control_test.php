@@ -16,7 +16,8 @@
 
 namespace aiprovider_datacurso;
 
-use aiprovider_datacurso\form\config_form;
+use aiprovider_datacurso\form\plugin_settings_form;
+use aiprovider_datacurso\local\plugin_settings;
 
 /**
  * Tests for the separation between viewing the reports and managing the configuration.
@@ -25,7 +26,7 @@ use aiprovider_datacurso\form\config_form;
  * @category   test
  * @copyright  2026 Datacurso
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers \aiprovider_datacurso\form\config_form
+ * @covers \aiprovider_datacurso\local\plugin_settings
  */
 final class access_control_test extends \advanced_testcase {
     /**
@@ -84,10 +85,10 @@ final class access_control_test extends \advanced_testcase {
         $this->setUser($this->user_with(['aiprovider/datacurso:viewreports']));
 
         $this->assertTrue(has_capability('aiprovider/datacurso:viewreports', \context_system::instance()));
-        $this->assertFalse(config_form::can_manage());
+        $this->assertFalse(plugin_settings::can_manage());
 
         $this->expectException(\required_capability_exception::class);
-        config_form::require_manage_capability();
+        plugin_settings::require_manage_capability();
     }
 
     /**
@@ -97,14 +98,14 @@ final class access_control_test extends \advanced_testcase {
      */
     public function test_viewreports_only_user_cannot_save(): void {
         $this->resetAfterTest();
-        set_config('licensekey', 'ORIGINAL', 'aiprovider_datacurso');
+        set_config('plugin_enabled_local_forum_ai', '1', 'aiprovider_datacurso');
         $this->setUser($this->user_with(['aiprovider/datacurso:viewreports']));
 
         try {
-            config_form::save((object) ['licensekey' => 'CHANGED']);
+            plugin_settings_form::save('local_forum_ai', (object) ['enabled' => 0]);
             $this->fail('Expected a required_capability_exception.');
         } catch (\required_capability_exception $e) {
-            $this->assertSame('ORIGINAL', get_config('aiprovider_datacurso', 'licensekey'));
+            $this->assertTrue(plugin_settings::is_enabled('local_forum_ai'));
         }
     }
 
@@ -117,10 +118,10 @@ final class access_control_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setUser($this->user_with(['aiprovider/datacurso:viewreports', 'aiprovider/datacurso:manageconfig']));
 
-        $this->assertTrue(config_form::can_manage());
-        config_form::save((object) ['licensekey' => 'NEW-KEY']);
+        $this->assertTrue(plugin_settings::can_manage());
+        plugin_settings_form::save('local_forum_ai', (object) ['enabled' => 0]);
 
-        $this->assertSame('NEW-KEY', get_config('aiprovider_datacurso', 'licensekey'));
+        $this->assertFalse(plugin_settings::is_enabled('local_forum_ai'));
     }
 
     /**

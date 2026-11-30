@@ -121,4 +121,30 @@ final class suite_plugins_test extends \advanced_testcase {
 
         $this->assertFalse(suite_plugins::is_installed('local_unknown'));
     }
+
+    /**
+     * The overview offers the settings link of every installed plugin and none for a plugin that is not installed.
+     */
+    public function test_overview_offers_settings_for_every_installed_plugin(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $DB->delete_records('config_plugins', ['plugin' => 'local_dttutor']);
+        set_config('version', 2026010100, 'local_socialcert');
+        set_config('version', 2026010100, 'local_forum_ai');
+
+        $rows = array_column(suite_plugins::get_overview(), null, 'component');
+
+        foreach (['local_socialcert', 'local_forum_ai'] as $component) {
+            $this->assertTrue($rows[$component]['installed']);
+            $this->assertTrue($rows[$component]['hassettings'], $component);
+            $this->assertSame(
+                (new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => $component]))->out(false),
+                $rows[$component]['settingsurl']
+            );
+        }
+        $this->assertFalse($rows['local_dttutor']['installed']);
+        $this->assertFalse($rows['local_dttutor']['hassettings']);
+        $this->assertSame('', $rows['local_dttutor']['settingsurl']);
+    }
 }
