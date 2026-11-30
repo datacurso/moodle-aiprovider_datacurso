@@ -66,6 +66,63 @@ final class settings_tenant_form_test extends \advanced_testcase {
     }
 
     /**
+     * The request limit needs at least 1 request and 1 unit of window, but only while it is on and only for the
+     * services that support it.
+     */
+    public function test_validation_of_the_request_limit(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $form = new settings_tenant_form();
+
+        $errors = $form->validation([
+            'ratelimit_local_socialcert_requests_enable' => 1,
+            'ratelimit_local_socialcert_requests_limit' => 0,
+            'ratelimit_local_socialcert_requests_window_value' => 0,
+        ], []);
+        $this->assertArrayHasKey('ratelimit_local_socialcert_requests_limit', $errors);
+        $this->assertArrayHasKey('ratelimit_local_socialcert_requests_window', $errors);
+
+        // Off: whatever the fields hold is not validated.
+        $this->assertSame([], $form->validation([
+            'ratelimit_local_socialcert_requests_enable' => 0,
+            'ratelimit_local_socialcert_requests_limit' => 0,
+        ], []));
+        // A service without the request limit has no such fields to validate.
+        $this->assertSame([], $form->validation([
+            'ratelimit_local_coursegen_requests_enable' => 1,
+            'ratelimit_local_coursegen_requests_limit' => 0,
+        ], []));
+        $this->assertSame([], $form->validation([
+            'ratelimit_local_socialcert_requests_enable' => 1,
+            'ratelimit_local_socialcert_requests_limit' => 5,
+            'ratelimit_local_socialcert_requests_window_value' => 2,
+        ], []));
+    }
+
+    /**
+     * Only the services that support the request limit show its fields, and they are prefilled from the tenant.
+     */
+    public function test_request_limit_fields_are_prefilled_and_only_for_supported_services(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $tenantid = $this->login_tenant_user();
+        \aiprovider_datacurso\local\tenant_config::set(
+            'aiprovider_datacurso',
+            $tenantid,
+            'ratelimit_local_socialcert_requests_limit',
+            3
+        );
+
+        $form = new settings_tenant_form();
+        $data = (new \ReflectionMethod($form, 'get_initial_data'))->invoke($form);
+
+        $this->assertSame(3, $data->ratelimit_local_socialcert_requests_limit);
+        $this->assertSame(0, $data->ratelimit_local_socialcert_requests_enable);
+        $this->assertSame('hours', $data->ratelimit_local_socialcert_requests_window_unit);
+        $this->assertFalse(isset($data->ratelimit_local_coursegen_requests_limit));
+    }
+
+    /**
      * Credits per action the form prefills for a service, as the tenant settings page shows them.
      *
      * @param string $sid Service id.

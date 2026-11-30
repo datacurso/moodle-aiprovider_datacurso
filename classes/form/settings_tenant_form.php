@@ -17,8 +17,10 @@
 namespace aiprovider_datacurso\form;
 
 use aiprovider_datacurso\local\license_region;
+use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\provider_status;
+use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\tenant_config;
 use aiprovider_datacurso\local\tenant_resolver;
 
@@ -185,6 +187,10 @@ class settings_tenant_form extends \moodleform {
                 $mform->hideIf("credit[{$sid}][{$key}]", "ratelimit_{$sid}_enable", 'eq', 0);
             }
 
+            if (request_limiter::is_supported($sid)) {
+                $this->add_request_limit_fields($mform, $sid);
+            }
+
             $classname = "\\aiprovider_datacurso\\local\\ratelimit\\{$sid}";
             if (class_exists($classname)) {
                 $serviceconfig = new $classname();
@@ -199,6 +205,67 @@ class settings_tenant_form extends \moodleform {
     }
 
     /**
+     * Add the request limit of a service: enable, requests per window and window.
+     *
+     * Unlike the credit limit, which the Datacurso service counts, this limit is counted by Moodle before each
+     * request is sent ({@see request_limiter}) for the tenant of the user, and the values never leave Moodle. Only the
+     * services in request_limiter::SUPPORTED_SERVICES get these fields.
+     *
+     * @param \MoodleQuickForm $mform
+     * @param string $sid Service identifier.
+     * @return void
+     */
+    private function add_request_limit_fields(\MoodleQuickForm $mform, string $sid): void {
+        $prefix = "ratelimit_{$sid}_requests";
+
+        $mform->addElement(
+            'static',
+            "{$prefix}_head",
+            \html_writer::tag(
+                'strong',
+                get_string('pluginsettings_requestlimit_heading', 'aiprovider_datacurso'),
+                ['class' => 'h5']
+            ),
+            \html_writer::tag(
+                'span',
+                get_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso'),
+                ['class' => 'text-muted']
+            )
+        );
+
+        $mform->addElement('advcheckbox', "{$prefix}_enable", get_string('requestlimit_enable', 'aiprovider_datacurso'));
+        $mform->setType("{$prefix}_enable", PARAM_BOOL);
+        $mform->addHelpButton("{$prefix}_enable", 'requestlimit_enable', 'aiprovider_datacurso');
+
+        $mform->addElement(
+            'text',
+            "{$prefix}_limit",
+            get_string('requestlimit_limit', 'aiprovider_datacurso'),
+            ['size' => 10]
+        );
+        $mform->setType("{$prefix}_limit", PARAM_INT);
+        $mform->setDefault("{$prefix}_limit", limit_settings::DEFAULT_REQUEST_LIMIT);
+        $mform->addHelpButton("{$prefix}_limit", 'requestlimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf("{$prefix}_limit", "{$prefix}_enable", 'eq', 0);
+
+        $options = [];
+        foreach (limit_settings::UNITS as $unit) {
+            $options[$unit] = get_string($unit);
+        }
+        $window = [
+            $mform->createElement('text', "{$prefix}_window_value", '', ['size' => 5]),
+            $mform->createElement('select', "{$prefix}_window_unit", '', $options),
+        ];
+        $mform->addGroup($window, "{$prefix}_window", get_string('requestlimit_window', 'aiprovider_datacurso'), ' ', false);
+        $mform->setType("{$prefix}_window_value", PARAM_INT);
+        $mform->setType("{$prefix}_window_unit", PARAM_ALPHANUMEXT);
+        $mform->setDefault("{$prefix}_window_value", 1);
+        $mform->setDefault("{$prefix}_window_unit", 'hours');
+        $mform->addHelpButton("{$prefix}_window", 'requestlimit_window', 'aiprovider_datacurso');
+        $mform->hideIf("{$prefix}_window", "{$prefix}_enable", 'eq', 0);
+    }
+
+    /**
      * Reject negative per-action credit costs.
      *
      * @param array $data
@@ -207,6 +274,21 @@ class settings_tenant_form extends \moodleform {
      */
     public function validation($data, $files): array {
         $errors = parent::validation($data, $files);
+
+        // The request limit and its window need at least 1 (only when the limit is on, so a tenant can leave the
+        // fields empty while it is off).
+        foreach (array_column(\aiprovider_datacurso\provider::get_services(), 'id') as $sid) {
+            $prefix = "ratelimit_{$sid}_requests";
+            if (!request_limiter::is_supported($sid) || empty($data["{$prefix}_enable"])) {
+                continue;
+            }
+            if ((int) ($data["{$prefix}_limit"] ?? 0) < 1) {
+                $errors["{$prefix}_limit"] = get_string('error_positivevalue', 'aiprovider_datacurso');
+            }
+            if ((int) ($data["{$prefix}_window_value"] ?? 0) < 1) {
+                $errors["{$prefix}_window"] = get_string('error_positivevalue', 'aiprovider_datacurso');
+            }
+        }
 
         foreach (($data['credit'] ?? []) as $sid => $map) {
             foreach ((array) $map as $key => $value) {
@@ -296,6 +378,14 @@ class settings_tenant_form extends \moodleform {
             }
             if ($windowunit !== null) {
                 $data->{"ratelimit_{$sid}_window_unit"} = $windowunit;
+            }
+
+            if (request_limiter::is_supported($sid)) {
+                $requests = limit_settings::get_request_settings($sid, $tenantid);
+                $data->{"ratelimit_{$sid}_requests_enable"} = $requests['enable'];
+                $data->{"ratelimit_{$sid}_requests_limit"} = $requests['limit'];
+                $data->{"ratelimit_{$sid}_requests_window_value"} = $requests['windowvalue'];
+                $data->{"ratelimit_{$sid}_requests_window_unit"} = $requests['windowunit'];
             }
 
             // Credits per action: stored map (tenant override or site-wide fallback), then the catalog default

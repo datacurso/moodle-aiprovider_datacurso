@@ -230,6 +230,18 @@ Any other Jedomi route (such as `/jedomi/v1/files/extract`, which is not billed)
 value saved before version 1.9.0 (`{"default": N}`), site-wide or for a tenant, keeps applying to every Jedomi action
 until the form is saved again.
 
+### Request limit
+
+The credit limit is counted by the Datacurso service after the AI answers, so a user who sends many requests at the same
+time can exceed it. For Share Certificate AI (`local_socialcert`) the tenant configuration page has a second,
+independent limit in the same section: the **request limit** (off by default; requests per window, 10 by default and at
+least 1, and a window in minutes, hours or days). Moodle counts it before each request is sent, under a lock, using the
+limit of the tenant of the user (a tenant that saved nothing inherits the site-wide value), so simultaneous requests of
+one user cannot exceed it. Every request counts, even one that later fails, and a refused request is not sent: it fails
+with the same "rate limit exceeded, try again on ..." error the service gives. The counters are kept in the table
+`aiprovider_datacurso_reqlimit` (declared, exported and deleted by the Privacy API) and never leave Moodle. Requests
+without a user (cli, cron) and the other services are not limited.
+
 ## Reports Datacurso AI Provider
 
 In this section you can monitor credit usage in detail for each action performed in each plugin of the Datacurso suite, including totals, trends, and distribution by service.
