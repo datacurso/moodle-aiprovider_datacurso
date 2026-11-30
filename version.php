@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'aiprovider_datacurso';
-$plugin->release = '1.9.0';
+$plugin->release = '1.10.0';
 $plugin->version = 2026113000;
 $plugin->requires = 2024100700;
 $plugin->maturity = MATURITY_STABLE;
