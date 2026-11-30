@@ -72,13 +72,13 @@ final class settings_test extends \advanced_testcase {
                 'ratelimit_aiprovider_datacurso_limit',
                 'ratelimit_aiprovider_datacurso_window',
                 'ratelimit_aiprovider_datacurso_creditperaction',
-                'ratelimit_aiprovider_datacurso_requests_enable',
-                'ratelimit_aiprovider_datacurso_requests_limit',
-                'ratelimit_aiprovider_datacurso_requests_window',
             ] as $name
         ) {
             $this->find($page, $name);
         }
+        // The request limit is not offered for the provider's own actions.
+        $keys = array_keys((array) $page->settings);
+        $this->assertEmpty(array_filter($keys, static fn($key) => str_contains($key, 'requests')));
     }
 
     /**
@@ -94,10 +94,6 @@ final class settings_test extends \advanced_testcase {
             ->write_setting(['value' => '2', 'unit' => 'days']));
         $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_creditperaction')
             ->write_setting(['text' => '3', 'image' => '40']));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_requests_enable')->write_setting(1));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_requests_limit')->write_setting('6'));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_requests_window')
-            ->write_setting(['value' => '30', 'unit' => 'minutes']));
 
         $this->assertSame('1', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_enable'));
         $this->assertSame('45', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_limit'));
@@ -109,10 +105,6 @@ final class settings_test extends \advanced_testcase {
             ['text' => 3, 'image' => 40],
             json_decode(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_creditperaction'), true)
         );
-        $this->assertSame(
-            ['enable' => 1, 'limit' => 6, 'windowvalue' => 30, 'windowunit' => 'minutes'],
-            local\limit_settings::get_request_settings('aiprovider_datacurso')
-        );
     }
 
     /**
@@ -121,13 +113,13 @@ final class settings_test extends \advanced_testcase {
     public function test_settings_reject_invalid_values(): void {
         $this->resetAfterTest();
         $page = $this->get_settings_page();
-        $window = $this->find($page, 'ratelimit_aiprovider_datacurso_requests_window');
+        $window = $this->find($page, 'ratelimit_aiprovider_datacurso_window');
         $credit = $this->find($page, 'ratelimit_aiprovider_datacurso_creditperaction');
 
         $this->assertNotSame('', $window->write_setting(['value' => '0', 'unit' => 'hours']));
         $this->assertNotSame('', $window->write_setting(['value' => '1', 'unit' => 'fortnights']));
         $this->assertNotSame('', $credit->write_setting(['text' => '-1', 'image' => '30']));
-        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_requests_window'));
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_window'));
     }
 
     /**

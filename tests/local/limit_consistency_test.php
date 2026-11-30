@@ -113,4 +113,16 @@ final class limit_consistency_test extends \advanced_testcase {
             limit_consistency::get_warning('local_socialcert')
         );
     }
+
+    /**
+     * A service without the request limit never has a warning, even with the settings saved.
+     */
+    public function test_no_warning_for_a_service_without_the_request_limit(): void {
+        $this->resetAfterTest();
+
+        limit_settings::save_credit_settings('local_coursegen', true, 10, 1, 'hours', ['course_image' => 3]);
+        limit_settings::save_request_settings('local_coursegen', true, 2, 1, 'hours');
+
+        $this->assertNull(limit_consistency::get_warning('local_coursegen'));
+    }
 }

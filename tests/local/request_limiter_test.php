@@ -224,4 +224,23 @@ final class request_limiter_test extends \advanced_testcase {
             request_limiter::get_refusal_message($resetat)
         );
     }
+
+    /**
+     * Only Share Certificate AI offers the request limit; the outbound paths never limit another service, even when
+     * its configuration says otherwise.
+     */
+    public function test_only_the_supported_services_are_limited_on_the_outbound_paths(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+
+        $this->assertSame(['local_socialcert'], request_limiter::SUPPORTED_SERVICES);
+        $this->assertTrue(request_limiter::is_supported('local_socialcert'));
+        $this->assertFalse(request_limiter::is_supported('local_coursegen'));
+        $this->assertFalse(request_limiter::is_supported(null));
+
+        $this->enable_limit('local_coursegen', 1);
+        for ($i = 0; $i < 3; $i++) {
+            $this->assertSame(0, request_limiter::consume_for_path('/course/execute', (int) $user->id, 1000 + $i));
+        }
+    }
 }

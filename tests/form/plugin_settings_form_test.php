@@ -242,7 +242,7 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * Jedomi keeps the fields of its extension next to the limits, and saving writes both.
+     * Jedomi keeps the fields of its extension next to its credit limit, and has no request limit.
      */
     public function test_jedomi_extension_fields_work_next_to_the_limits(): void {
         $this->resetAfterTest();
@@ -251,27 +251,29 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $html = (new plugin_settings_form(null, ['component' => 'local_jedomi']))->render();
         $this->assertStringContainsString('name="ai_timeout"', $html);
         $this->assertStringContainsString('name="max_tokens"', $html);
-        $this->assertStringContainsString('name="requestlimit_limit"', $html);
+        $this->assertStringNotContainsString('requestlimit', $html);
         $this->assertStringContainsString('name="creditperaction[chat]"', $html);
 
         $current = plugin_settings_form::current_data('local_jedomi');
         $this->assertArrayHasKey('ai_timeout', $current);
-        $this->assertArrayHasKey('requestlimit_limit', $current);
+        $this->assertArrayHasKey('creditlimit_limit', $current);
+        $this->assertArrayNotHasKey('requestlimit_limit', $current);
 
         plugin_settings_form::save('local_jedomi', (object) [
             'enabled' => 1,
             'ai_timeout' => 45,
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 7,
+            'creditlimit_windowvalue' => 1,
+            'creditlimit_windowunit' => 'hours',
             'requestlimit_enable' => 1,
             'requestlimit_limit' => 7,
-            'requestlimit_windowvalue' => 1,
-            'requestlimit_windowunit' => 'hours',
         ]);
 
         $this->assertSame('45', get_config('local_jedomi', 'ai_timeout'));
-        $this->assertSame(
-            ['enable' => 1, 'limit' => 7, 'windowvalue' => 1, 'windowunit' => 'hours'],
-            limit_settings::get_request_settings('local_jedomi')
-        );
+        $this->assertSame(7, limit_settings::get_credit_settings('local_jedomi')['limit']);
+        // The request limit is only for the supported services: nothing of it is saved here.
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_jedomi_requests_enable'));
     }
 
     /**
@@ -315,5 +317,26 @@ final class plugin_settings_form_test extends \advanced_testcase {
             plugin_settings_form::get_limit_warning('local_socialcert')
         );
         $this->assertSame('2', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_limit'));
+    }
+
+    /**
+     * Only Share Certificate AI shows the request limit; the other plugins have the credit limit only.
+     */
+    public function test_request_limit_section_only_for_the_supported_service(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_coursegen']))->render();
+        $this->assertStringContainsString('name="creditlimit_limit"', $html);
+        $this->assertStringNotContainsString('requestlimit', $html);
+        $this->assertArrayNotHasKey('requestlimit_enable', plugin_settings_form::current_data('local_coursegen'));
+
+        plugin_settings_form::save('local_coursegen', (object) ['requestlimit_enable' => 1, 'requestlimit_limit' => 2]);
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_coursegen_requests_enable'));
+
+        $this->assertStringContainsString(
+            'name="requestlimit_limit"',
+            (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render()
+        );
     }
 }

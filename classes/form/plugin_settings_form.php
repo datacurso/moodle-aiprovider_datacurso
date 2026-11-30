@@ -20,6 +20,7 @@ use aiprovider_datacurso\local\limit_consistency;
 use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\plugin_settings_extension;
+use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\suite_plugins;
 use aiprovider_datacurso\provider;
 
@@ -31,7 +32,8 @@ require_once($CFG->libdir . '/formslib.php');
  * Settings of one suite plugin in the provider (native moodleform).
  *
  * Every plugin gets, in this order: the "Enabled" field, its credit limit (enable, credits per window, window and
- * estimated credits per action), its request limit (enable, requests per window and window) and, when the plugin
+ * estimated credits per action), its request limit (enable, requests per window and window; only the services in
+ * {@see request_limiter::SUPPORTED_SERVICES}) and, when the plugin
  * ships a settings extension (`\<component>\aiprovider\settings_extension`), the fields, validation and saving of
  * that extension. The license key is not here: it lives only on the settings page of the provider itself.
  *
@@ -62,7 +64,9 @@ class plugin_settings_form extends \moodleform {
         $mform->setDefault('enabled', 1);
 
         $this->add_credit_limit_fields($mform);
-        $this->add_request_limit_fields($mform);
+        if (request_limiter::is_supported($this->get_component())) {
+            $this->add_request_limit_fields($mform);
+        }
 
         $extension = $this->get_extension();
         if ($extension !== null) {
@@ -212,10 +216,11 @@ class plugin_settings_form extends \moodleform {
                 $errors["creditperaction[{$key}]"] = $invalid;
             }
         }
-        if (isset($data['requestlimit_limit']) && (int) $data['requestlimit_limit'] < 1) {
+        $supported = request_limiter::is_supported($this->get_component());
+        if ($supported && isset($data['requestlimit_limit']) && (int) $data['requestlimit_limit'] < 1) {
             $errors['requestlimit_limit'] = $invalid;
         }
-        if (isset($data['requestlimit_windowvalue']) && (int) $data['requestlimit_windowvalue'] < 1) {
+        if ($supported && isset($data['requestlimit_windowvalue']) && (int) $data['requestlimit_windowvalue'] < 1) {
             $errors['requestlimit_windowgroup'] = $invalid;
         }
 
@@ -265,7 +270,6 @@ class plugin_settings_form extends \moodleform {
      */
     public static function current_data(string $component): array {
         $credit = limit_settings::get_credit_settings($component);
-        $requests = limit_settings::get_request_settings($component);
         $data = [
             'component' => $component,
             'enabled' => plugin_settings::is_enabled($component) ? 1 : 0,
@@ -274,11 +278,16 @@ class plugin_settings_form extends \moodleform {
             'creditlimit_windowvalue' => $credit['windowvalue'],
             'creditlimit_windowunit' => $credit['windowunit'],
             'creditperaction' => $credit['credit'],
-            'requestlimit_enable' => $requests['enable'],
-            'requestlimit_limit' => $requests['limit'],
-            'requestlimit_windowvalue' => $requests['windowvalue'],
-            'requestlimit_windowunit' => $requests['windowunit'],
         ];
+        if (request_limiter::is_supported($component)) {
+            $requests = limit_settings::get_request_settings($component);
+            $data += [
+                'requestlimit_enable' => $requests['enable'],
+                'requestlimit_limit' => $requests['limit'],
+                'requestlimit_windowvalue' => $requests['windowvalue'],
+                'requestlimit_windowunit' => $requests['windowunit'],
+            ];
+        }
         $extension = plugin_settings::get_extension($component);
         if ($extension !== null) {
             $data = array_merge($data, $extension->get_data());
@@ -289,7 +298,8 @@ class plugin_settings_form extends \moodleform {
     /**
      * Save the state of a plugin, its two limits and the values of its extension.
      *
-     * A submission without the fields of a limit leaves that limit as it is.
+     * A submission without the fields of a limit leaves that limit as it is. The request limit is only saved for the
+     * services that support it.
      *
      * @param string $component Frankenstyle component name of a suite plugin.
      * @param \stdClass $data Submitted data from get_data().
@@ -313,14 +323,17 @@ class plugin_settings_form extends \moodleform {
             array_merge($credit['credit'], (array) ($data->creditperaction ?? []))
         );
 
-        $requests = limit_settings::get_request_settings($component);
-        limit_settings::save_request_settings(
-            $component,
-            property_exists($data, 'requestlimit_enable') ? !empty($data->requestlimit_enable) : (bool) $requests['enable'],
-            (int) ($data->requestlimit_limit ?? $requests['limit']),
-            (int) ($data->requestlimit_windowvalue ?? $requests['windowvalue']),
-            (string) ($data->requestlimit_windowunit ?? $requests['windowunit'])
-        );
+        if (request_limiter::is_supported($component)) {
+            $requests = limit_settings::get_request_settings($component);
+            limit_settings::save_request_settings(
+                $component,
+                property_exists($data, 'requestlimit_enable')
+                    ? !empty($data->requestlimit_enable) : (bool) $requests['enable'],
+                (int) ($data->requestlimit_limit ?? $requests['limit']),
+                (int) ($data->requestlimit_windowvalue ?? $requests['windowvalue']),
+                (string) ($data->requestlimit_windowunit ?? $requests['windowunit'])
+            );
+        }
 
         $extension = plugin_settings::get_extension($component);
         if ($extension !== null) {

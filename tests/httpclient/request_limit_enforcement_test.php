@@ -220,17 +220,18 @@ final class request_limit_enforcement_test extends \advanced_testcase {
         return new class (new \aiprovider_datacurso\provider(), $action) extends \aiprovider_datacurso\process_generate_text {
             #[\Override]
             protected function get_endpoint(): UriInterface {
-                return new Uri('https://example.invalid/provider/chat/completions');
+                return new Uri('https://example.invalid/certificate/chat/completions');
             }
         };
     }
 
     /**
-     * The core AI actions of the provider are refused after the limit, without sending the request.
+     * The core AI actions are refused (here on a route of the supported service, as the provider's own routes have no
+     * request limit) after the limit, without sending the request.
      */
     public function test_processor_refuses_after_the_limit_without_sending(): void {
         $this->setUser($this->getDataGenerator()->create_user());
-        limit_settings::save_request_settings('aiprovider_datacurso', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_socialcert', true, 1, 1, 'days');
         $sent = 0;
         $this->set_mock_http([$this->ok_response(), $this->ok_response()], $sent);
 
@@ -257,5 +258,23 @@ final class request_limit_enforcement_test extends \advanced_testcase {
             $this->assertTrue($this->make_processor()->process()->get_success());
         }
         $this->assertSame(3, $sent);
+    }
+
+    /**
+     * A service without the request limit is never limited, even if its configuration says otherwise.
+     */
+    public function test_unsupported_services_are_not_limited_on_either_path(): void {
+        $this->setUser($this->getDataGenerator()->create_user());
+        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
+        limit_settings::save_request_settings('aiprovider_datacurso', true, 1, 1, 'days');
+        $curl = new fake_curl();
+        foreach (range(1, 3) as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $client = $this->make_client($curl);
+        $client->request('POST', '/course/execute', []);
+        $client->request('POST', '/course/execute', []);
+        $client->request('POST', '/course/execute', []);
+        $this->assertCount(3, $curl->calls);
     }
 }

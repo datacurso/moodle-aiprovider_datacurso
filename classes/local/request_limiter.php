@@ -23,6 +23,8 @@ namespace aiprovider_datacurso\local;
  * one user can all pass it. This limit is counted here, before the request leaves Moodle, and atomically: the
  * counter of a user and service is read and updated under a Moodle lock, so parallel requests cannot overtake it.
  *
+ * The engine works for any service id, but the outbound paths only limit the services in SUPPORTED_SERVICES.
+ *
  * Rules:
  *  - The counter is taken before sending, so a request that later fails still counts.
  *  - The window starts with the first request after the previous window ended and lasts the configured time.
@@ -38,6 +40,13 @@ class request_limiter {
     /** @var string Table holding the counters. */
     public const TABLE = 'aiprovider_datacurso_reqlimit';
 
+    /**
+     * Services that offer and enforce the request limit. The engine is generic; only these services use it.
+     *
+     * @var string[]
+     */
+    public const SUPPORTED_SERVICES = ['local_socialcert'];
+
     /** @var int Seconds to wait for the lock of a user and service. */
     private const LOCK_TIMEOUT = 5;
 
@@ -45,7 +54,20 @@ class request_limiter {
     private const LOCK_RETRY_AFTER = MINSECS;
 
     /**
+     * Whether a service offers and enforces the request limit.
+     *
+     * @param string|null $serviceid Service id.
+     * @return bool
+     */
+    public static function is_supported(?string $serviceid): bool {
+        return $serviceid !== null && in_array($serviceid, self::SUPPORTED_SERVICES, true);
+    }
+
+    /**
      * Count a request of a user to the service the path belongs to.
+     *
+     * This is what the outbound paths call: a service that is not in SUPPORTED_SERVICES is never limited, whatever
+     * its configuration says.
      *
      * @param string $path Request path starting with '/'.
      * @param int $userid Moodle user id, 0 when there is none.
@@ -53,7 +75,8 @@ class request_limiter {
      * @return int 0 when the request may be sent, otherwise the moment (unix time) the user may try again.
      */
     public static function consume_for_path(string $path, int $userid, ?int $now = null): int {
-        return self::consume(ratelimiter::resolve_service_for_path($path), $userid, $now);
+        $serviceid = ratelimiter::resolve_service_for_path($path);
+        return self::is_supported($serviceid) ? self::consume($serviceid, $userid, $now) : 0;
     }
 
     /**

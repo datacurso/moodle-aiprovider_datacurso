@@ -107,31 +107,6 @@ if ($hassiteconfig) {
             new lang_string('ratelimit_creditperaction_help', 'aiprovider_datacurso'),
             'aiprovider_datacurso'
         ));
-
-        // Request limit: counted by Moodle before each request is sent.
-        $settings->add(new admin_setting_heading(
-            'aiprovider_datacurso/providerrequestlimit',
-            new lang_string('pluginsettings_requestlimit_heading', 'aiprovider_datacurso'),
-            new lang_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso')
-        ));
-        $settings->add(new admin_setting_configcheckbox(
-            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_requests_enable',
-            new lang_string('requestlimit_enable', 'aiprovider_datacurso'),
-            new lang_string('requestlimit_enable_help', 'aiprovider_datacurso'),
-            0
-        ));
-        $settings->add(new \aiprovider_datacurso\admin_setting_min_int(
-            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_requests_limit',
-            new lang_string('requestlimit_limit', 'aiprovider_datacurso'),
-            new lang_string('requestlimit_limit_help', 'aiprovider_datacurso'),
-            \aiprovider_datacurso\local\limit_settings::DEFAULT_REQUEST_LIMIT,
-            1
-        ));
-        $settings->add(new \aiprovider_datacurso\admin_setting_ratelimit_window(
-            'aiprovider_datacurso/ratelimit_aiprovider_datacurso_requests_window',
-            new lang_string('requestlimit_window', 'aiprovider_datacurso'),
-            new lang_string('requestlimit_window_help', 'aiprovider_datacurso')
-        ));
     }
 
     $ADMIN->add('reports', new admin_externalpage(
