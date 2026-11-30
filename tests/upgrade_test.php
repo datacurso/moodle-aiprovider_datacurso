@@ -35,11 +35,13 @@ require_once($CFG->dirroot . '/ai/provider/datacurso/db/upgrade.php');
  */
 final class upgrade_test extends \advanced_testcase {
     /**
-     * The 2026102900 step copies the current enabled flag of each plugin into the provider.
+     * The 2026102900 step copies the current enabled flag of each plugin into the provider, and the upgrade
+     * ends with the request limit counters table (2026113000).
      *
      * S4: no site changes state when it upgrades.
      */
     public function test_upgrade_copies_the_enabled_flag_of_each_plugin(): void {
+        global $DB;
         $this->resetAfterTest();
 
         set_config('enableforumai', '0', 'local_forum_ai');
@@ -53,6 +55,7 @@ final class upgrade_test extends \advanced_testcase {
         $this->assertFalse(plugin_settings::is_enabled('local_jedomi'));
         $this->assertTrue(plugin_settings::is_enabled('local_socialcert'));
         $this->assertTrue(plugin_settings::is_enabled('local_coursegen'));
-        $this->assertSame('2026102900', get_config('aiprovider_datacurso', 'version'));
+        $this->assertSame('2026113000', get_config('aiprovider_datacurso', 'version'));
+        $this->assertTrue($DB->get_manager()->table_exists('aiprovider_datacurso_reqlimit'));
     }
 }

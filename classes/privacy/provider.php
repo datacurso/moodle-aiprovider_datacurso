@@ -86,6 +86,15 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'timecreated' => 'privacy:metadata:aiprovider_datacurso_consumption:timecreated',
         ], 'privacy:metadata:aiprovider_datacurso_consumption');
 
+        // Per-user request counters of the request limit. They stay in Moodle: nothing of them is sent to the services.
+        $collection->add_database_table('aiprovider_datacurso_reqlimit', [
+            'userid' => 'privacy:metadata:aiprovider_datacurso_reqlimit:userid',
+            'service' => 'privacy:metadata:aiprovider_datacurso_reqlimit:service',
+            'windowstart' => 'privacy:metadata:aiprovider_datacurso_reqlimit:windowstart',
+            'requests' => 'privacy:metadata:aiprovider_datacurso_reqlimit:requests',
+            'timemodified' => 'privacy:metadata:aiprovider_datacurso_reqlimit:timemodified',
+        ], 'privacy:metadata:aiprovider_datacurso_reqlimit');
+
         return $collection;
     }
 
@@ -139,8 +148,10 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             $rows = [];
             $records = $DB->get_recordset($table, $filterparams);
             foreach ($records as $record) {
-                if (isset($record->timecreated)) {
-                    $record->timecreated = transform::datetime($record->timecreated);
+                foreach (['timecreated', 'windowstart', 'timemodified'] as $timefield) {
+                    if (isset($record->{$timefield})) {
+                        $record->{$timefield} = transform::datetime($record->{$timefield});
+                    }
                 }
                 $rows[] = $record;
             }
@@ -243,6 +254,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
     protected static function get_table_user_map(stdClass $user): array {
         return [
             'aiprovider_datacurso_consumption' => ['userid' => (int) $user->id],
+            'aiprovider_datacurso_reqlimit' => ['userid' => (int) $user->id],
         ];
     }
 }
