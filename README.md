@@ -193,7 +193,7 @@ From the same configuration page of the **Datacurso AI Provider**, you can enabl
 
 ## Consumption limits and credits per action
 
-The limits are configured per plugin, on the settings page of each Datacurso plugin (`Reports > Datacurso AI reports`,
+The **Configuration** tab of the reports page shows whether the provider is enabled and points to the settings page of the provider (license key and the credit limit of its own actions). The limits are configured per plugin, on the settings page of each Datacurso plugin (`Reports > Datacurso AI reports`,
 **Plugins** tab, **Settings** link of the plugin). The limits of the provider's own text and image actions are on the
 provider settings page, next to the license key. The license key is only there. Changing them needs the
 `aiprovider/datacurso:manageconfig` capability.
@@ -205,7 +205,7 @@ reached first blocks the request:
   Each service also declares how many credits each of its actions consumes; the provider sends that value to the token
   manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
   consumption of an action: the real charge is still calculated by the token manager. A credit limit of 0 is unlimited.
-- **Request limit.** The requests a user can send in the window (off by default, 10 per hour once enabled, at least 1).
+- **Request limit** (Share Certificate AI only for now). The requests a user can send in the window (off by default, 10 per hour once enabled, at least 1).
   Moodle counts them before each request is sent, under a lock, so simultaneous requests of one user cannot exceed it.
   Every request counts, even one that later fails. When the limit is reached the request is not sent and the user sees the
   same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited. If the
