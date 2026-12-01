@@ -169,6 +169,9 @@ final class request_limit_enforcement_test extends \advanced_testcase {
      * A consumer that names the user by the pseudonym it derived is counted as that local user, not as the caller.
      */
     public function test_plugin_client_counts_the_user_named_by_pseudonym(): void {
+        // The reverse map of pseudonyms is built once per process; start from a clean one so the user created
+        // below is in it even when an earlier test of the same run already built it.
+        \aiprovider_datacurso\local\outbound_privacy::reset_static_caches();
         $named = $this->getDataGenerator()->create_user();
         $caller = $this->getDataGenerator()->create_user();
         $this->setUser($caller);
