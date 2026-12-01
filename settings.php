@@ -61,13 +61,12 @@ if ($hassiteconfig) {
         );
         $settings->add($licensekey);
 
-        // Per-plugin rate limit settings now live in the dedicated Configuration page
-        // (Datacurso AI Provider → Configuration), which is the single source of truth.
+        // The limits of each suite plugin live on its own settings page (plugins list).
         $settings->add(new admin_setting_description(
             'aiprovider_datacurso/ratelimits_moved',
             new lang_string('ratelimits_heading', 'aiprovider_datacurso'),
             new lang_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
-                'url' => (new moodle_url('/ai/provider/datacurso/admin/settings_tenant.php'))->out(),
+                'url' => (new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
             ])
         ));
     }

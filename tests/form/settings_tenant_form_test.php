@@ -37,13 +37,10 @@ final class settings_tenant_form_test extends \advanced_testcase {
 
         $form = new settings_tenant_form();
 
-        $errors = $form->validation(
-            ['credit' => ['local_coursegen' => ['course_image' => -1]]],
-            []
-        );
+        $errors = $form->validation(['credit' => ['aiprovider_datacurso' => ['image' => -1]]], []);
 
-        $this->assertArrayHasKey('credit[local_coursegen][course_image]', $errors);
-        $this->assertNotEmpty($errors['credit[local_coursegen][course_image]']);
+        $this->assertArrayHasKey('credit[aiprovider_datacurso][image]', $errors);
+        $this->assertNotEmpty($errors['credit[aiprovider_datacurso][image]']);
     }
 
     /**
@@ -57,11 +54,94 @@ final class settings_tenant_form_test extends \advanced_testcase {
 
         $form = new settings_tenant_form();
 
-        $errors = $form->validation(
-            ['credit' => ['local_coursegen' => ['course_image' => 2000]]],
-            []
-        );
+        $errors = $form->validation(['credit' => ['aiprovider_datacurso' => ['image' => 30]]], []);
 
         $this->assertSame([], $errors);
+    }
+
+    /**
+     * The page keeps only the limit of the provider's own actions: the limits of each suite plugin live on its own
+     * settings page.
+     */
+    public function test_only_the_provider_own_limit_is_on_the_page(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $form = new settings_tenant_form();
+        $mform = (new \ReflectionProperty($form, '_form'))->getValue($form);
+
+        $this->assertTrue($mform->elementExists('licensekey'));
+        $this->assertTrue($mform->elementExists('ratelimit_aiprovider_datacurso_enable'));
+        $this->assertTrue($mform->elementExists('credit[aiprovider_datacurso][image]'));
+        $this->assertFalse($mform->elementExists('ratelimit_local_socialcert_enable'));
+        $this->assertFalse($mform->elementExists('ratelimit_local_socialcert_requests_enable'));
+        $this->assertFalse($mform->elementExists('credit[local_coursegen][course_image]'));
+    }
+
+    /**
+     * The provider's own limit is prefilled and saved as the plugin settings pages read it, and saving the page
+     * leaves the limits of the suite plugins as they are.
+     */
+    public function test_saving_keeps_the_limits_of_the_suite_plugins(): void {
+        $this->resetAfterTest();
+        $tenantid = $this->login_tenant_admin();
+        \aiprovider_datacurso\local\limit_settings::save_credit_settings(
+            'local_socialcert',
+            true,
+            50,
+            2,
+            'days',
+            ['default' => 4],
+            $tenantid
+        );
+
+        settings_tenant_form::save((object) [
+            'licensekey' => '',
+            'ratelimit_aiprovider_datacurso_enable' => 1,
+            'ratelimit_aiprovider_datacurso_limit' => 300,
+            'ratelimit_aiprovider_datacurso_window_value' => 3,
+            'ratelimit_aiprovider_datacurso_window_unit' => 'minutes',
+            'credit' => ['aiprovider_datacurso' => ['text' => 2, 'image' => 40]],
+        ]);
+
+        $own = \aiprovider_datacurso\local\limit_settings::get_credit_settings('aiprovider_datacurso', $tenantid);
+        $this->assertSame(
+            [
+                'enable' => 1,
+                'limit' => 300,
+                'windowvalue' => 3,
+                'windowunit' => 'minutes',
+                'credit' => ['text' => 2, 'image' => 40],
+            ],
+            $own
+        );
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 50, 'windowvalue' => 2, 'windowunit' => 'days', 'credit' => ['default' => 4]],
+            \aiprovider_datacurso\local\limit_settings::get_credit_settings('local_socialcert', $tenantid)
+        );
+
+        $form = new settings_tenant_form();
+        $data = (new \ReflectionMethod($form, 'get_initial_data'))->invoke($form);
+        $this->assertSame(300, $data->ratelimit_aiprovider_datacurso_limit);
+        $this->assertSame('minutes', $data->ratelimit_aiprovider_datacurso_window_unit);
+        $this->assertSame(['aiprovider_datacurso' => ['text' => 2, 'image' => 40]], $data->credit);
+    }
+
+    /**
+     * Create a user who may change the configuration, in a new tenant when tenancy is available, and log in as them.
+     *
+     * @return int Tenant of the user.
+     */
+    private function login_tenant_admin(): int {
+        $user = $this->getDataGenerator()->create_user();
+        if (\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+            $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+            $tenants->allocate_user((int) $user->id, (int) $tenants->create_tenant()->id);
+        }
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:manageconfig', CAP_ALLOW, $roleid, \context_system::instance()->id);
+        role_assign($roleid, $user->id, \context_system::instance()->id);
+        $this->setUser($user);
+        return \aiprovider_datacurso\local\tenant_resolver::get_tenant_id((int) $user->id);
     }
 }

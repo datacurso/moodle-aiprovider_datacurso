@@ -156,6 +156,21 @@ class plugin_settings {
     }
 
     /**
+     * Line that tells which scope a settings page changes: the site default, or the tenant by its name.
+     *
+     * @param int $tenantid Scope: a tenant id, or tenant_resolver::NO_TENANT for the site default.
+     * @return string
+     */
+    public static function describe_scope(int $tenantid): string {
+        if ($tenantid === tenant_resolver::NO_TENANT || !tenant_resolver::is_tenancy_available()) {
+            return get_string('pluginscope_site_desc', self::PLUGIN);
+        }
+        $name = \tool_tenant\tenancy::get_tenant_name_from_id($tenantid)
+            ?? get_string('pluginscope_othertenant', self::PLUGIN, $tenantid);
+        return get_string('pluginscope_tenant_named', self::PLUGIN, $name);
+    }
+
+    /**
      * Whether the current user may switch suite plugins on and off.
      *
      * Same permission as the tenant configuration page (moodle/site:config), or the provider's own

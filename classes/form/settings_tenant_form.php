@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\form;
 
 use aiprovider_datacurso\local\license_region;
+use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\provider_status;
 use aiprovider_datacurso\local\tenant_config;
@@ -36,6 +37,9 @@ require_once($CFG->libdir . '/formslib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class settings_tenant_form extends \moodleform {
+    /** @var string Service id of the provider's own text and image actions, the only limit kept on this page. */
+    private const SERVICE = 'aiprovider_datacurso';
+
     /**
      * Form definition.
      */
@@ -69,133 +73,84 @@ class settings_tenant_form extends \moodleform {
             );
         }
 
+        // The limits of each suite plugin live on its own settings page (plugins list). Only the provider's own text
+        // and image actions are limited here, next to the license key.
         $mform->addElement(
             'header',
-            'ratelimits',
-            get_string('ratelimits_heading', 'aiprovider_datacurso')
+            'providerlimits',
+            get_string('providerlimits_heading', 'aiprovider_datacurso')
+        );
+        $mform->addElement(
+            'static',
+            'ratelimits_moved',
+            '',
+            get_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
+                'url' => (new \moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
+            ])
         );
 
-        $services = \aiprovider_datacurso\provider::get_services();
-        \core_collator::asort_array_of_arrays_by_key($services, 'name');
-
-        foreach ($services as $service) {
-            $sid   = $service['id'];
-            $sname = $service['name'];
-
-            // Service section header.
-            $mform->addElement(
-                'header',
-                "ratelimit_{$sid}_header",
-                format_string($sname)
-            );
-
-            // Enable.
-            $mform->addElement(
-                'advcheckbox',
-                "ratelimit_{$sid}_enable",
-                get_string('ratelimit_enable', 'aiprovider_datacurso'),
-                get_string('ratelimit_enable_desc', 'aiprovider_datacurso')
-            );
-            $mform->setType("ratelimit_{$sid}_enable", PARAM_BOOL);
-
-            // Limit.
-            $mform->addElement(
-                'text',
-                "ratelimit_{$sid}_limit",
-                get_string('ratelimit_limit', 'aiprovider_datacurso'),
-                ['size' => 10]
-            );
-            $mform->setType("ratelimit_{$sid}_limit", PARAM_INT);
-            $mform->addHelpButton(
-                "ratelimit_{$sid}_limit",
-                'ratelimit_limit',
-                'aiprovider_datacurso'
-            );
-            $mform->hideIf(
-                "ratelimit_{$sid}_limit",
-                "ratelimit_{$sid}_enable",
-                'eq',
-                0
-            );
-
-            // Window value + unit.
-            $mform->addElement(
-                'text',
-                "ratelimit_{$sid}_window_value",
-                get_string('ratelimit_window_value', 'aiprovider_datacurso'),
-                ['size' => 5]
-            );
-            $mform->setType("ratelimit_{$sid}_window_value", PARAM_INT);
-
-            $units = [
-                'seconds' => get_string('seconds'),
-                'minutes' => get_string('minutes'),
-                'hours'   => get_string('hours'),
-                'days'    => get_string('days'),
-                'months'  => get_string('months'),
-                'years'   => get_string('years'),
-            ];
-
-            $mform->addElement(
-                'select',
-                "ratelimit_{$sid}_window_unit",
-                get_string('ratelimit_window_unit', 'aiprovider_datacurso'),
-                $units
-            );
-            $mform->setType(
-                "ratelimit_{$sid}_window_unit",
-                PARAM_ALPHANUMEXT
-            );
-
-            $mform->hideIf(
-                "ratelimit_{$sid}_window_value",
-                "ratelimit_{$sid}_enable",
-                'eq',
-                0
-            );
-            $mform->hideIf(
-                "ratelimit_{$sid}_window_unit",
-                "ratelimit_{$sid}_enable",
-                'eq',
-                0
-            );
-
-            // Credits per action: bold title in the label column, description alongside.
-            $mform->addElement(
-                'static',
-                "cpahead_{$sid}",
-                \html_writer::tag(
-                    'strong',
-                    get_string('ratelimit_creditperaction', 'aiprovider_datacurso'),
-                    ['class' => 'h5']
-                ),
-                \html_writer::tag(
-                    'span',
-                    get_string('ratelimit_creditperaction_desc', 'aiprovider_datacurso'),
-                    ['class' => 'text-muted']
-                )
-            );
-            $mform->hideIf("cpahead_{$sid}", "ratelimit_{$sid}_enable", 'eq', 0);
-
-            foreach (\aiprovider_datacurso\provider::get_actions_for_service($sid) as $action) {
-                $key = $action['key'];
-                $mform->addElement('text', "credit[{$sid}][{$key}]", (string) $action['name'], ['size' => 8]);
-                $mform->setType("credit[{$sid}][{$key}]", PARAM_INT);
-                $mform->addHelpButton("credit[{$sid}][{$key}]", 'ratelimit_creditperaction', 'aiprovider_datacurso');
-                $mform->hideIf("credit[{$sid}][{$key}]", "ratelimit_{$sid}_enable", 'eq', 0);
-            }
-
-            $classname = "\\aiprovider_datacurso\\local\\ratelimit\\{$sid}";
-            if (class_exists($classname)) {
-                $serviceconfig = new $classname();
-
-                if (method_exists($serviceconfig, 'add_form_elements')) {
-                    $serviceconfig->add_form_elements($mform, $sid);
-                }
-            }
-        }
+        $this->add_provider_limit_fields($mform);
 
         $this->add_action_buttons(true);
+    }
+
+    /**
+     * Add the credit limit of the provider's own text and image actions: enable, credits per window, window and
+     * credits per action.
+     *
+     * @param \MoodleQuickForm $mform Form to add the fields to.
+     * @return void
+     */
+    private function add_provider_limit_fields(\MoodleQuickForm $mform): void {
+        $sid = self::SERVICE;
+
+        $mform->addElement(
+            'advcheckbox',
+            "ratelimit_{$sid}_enable",
+            get_string('ratelimit_enable', 'aiprovider_datacurso'),
+            get_string('ratelimit_enable_desc', 'aiprovider_datacurso')
+        );
+        $mform->setType("ratelimit_{$sid}_enable", PARAM_BOOL);
+
+        $mform->addElement('text', "ratelimit_{$sid}_limit", get_string('ratelimit_limit', 'aiprovider_datacurso'), ['size' => 10]);
+        $mform->setType("ratelimit_{$sid}_limit", PARAM_INT);
+        $mform->addHelpButton("ratelimit_{$sid}_limit", 'ratelimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf("ratelimit_{$sid}_limit", "ratelimit_{$sid}_enable", 'eq', 0);
+
+        $units = [];
+        foreach (limit_settings::UNITS as $unit) {
+            $units[$unit] = get_string($unit, 'aiprovider_datacurso');
+        }
+        $window = [
+            $mform->createElement('text', "ratelimit_{$sid}_window_value", '', ['size' => 5]),
+            $mform->createElement('select', "ratelimit_{$sid}_window_unit", '', $units),
+        ];
+        $mform->addGroup($window, "ratelimit_{$sid}_window", get_string('ratelimit_window', 'aiprovider_datacurso'), ' ', false);
+        $mform->setType("ratelimit_{$sid}_window_value", PARAM_INT);
+        $mform->setType("ratelimit_{$sid}_window_unit", PARAM_ALPHANUMEXT);
+        $mform->addHelpButton("ratelimit_{$sid}_window", 'ratelimit_window', 'aiprovider_datacurso');
+        $mform->hideIf("ratelimit_{$sid}_window", "ratelimit_{$sid}_enable", 'eq', 0);
+
+        // Credits per action: bold title in the label column, description alongside.
+        $mform->addElement(
+            'static',
+            "cpahead_{$sid}",
+            \html_writer::tag('strong', get_string('ratelimit_creditperaction', 'aiprovider_datacurso'), ['class' => 'h5']),
+            \html_writer::tag(
+                'span',
+                get_string('ratelimit_creditperaction_desc', 'aiprovider_datacurso'),
+                ['class' => 'text-muted']
+            )
+        );
+        $mform->hideIf("cpahead_{$sid}", "ratelimit_{$sid}_enable", 'eq', 0);
+
+        foreach (\aiprovider_datacurso\provider::get_actions_for_service($sid) as $action) {
+            $name = "credit[{$sid}][{$action['key']}]";
+            $mform->addElement('text', $name, (string) $action['name'], ['size' => 8]);
+            $mform->setType($name, PARAM_INT);
+            $mform->addHelpButton($name, 'ratelimit_creditperaction', 'aiprovider_datacurso');
+            $mform->hideIf($name, "ratelimit_{$sid}_enable", 'eq', 0);
+        }
     }
 
     /**
@@ -207,6 +162,14 @@ class settings_tenant_form extends \moodleform {
      */
     public function validation($data, $files): array {
         $errors = parent::validation($data, $files);
+
+        $sid = self::SERVICE;
+        if (isset($data["ratelimit_{$sid}_limit"]) && (int) $data["ratelimit_{$sid}_limit"] < 0) {
+            $errors["ratelimit_{$sid}_limit"] = get_string('error_positivevalue', 'aiprovider_datacurso');
+        }
+        if (isset($data["ratelimit_{$sid}_window_value"]) && (int) $data["ratelimit_{$sid}_window_value"] < 1) {
+            $errors["ratelimit_{$sid}_window"] = get_string('error_positivevalue', 'aiprovider_datacurso');
+        }
 
         foreach (($data['credit'] ?? []) as $sid => $map) {
             foreach ((array) $map as $key => $value) {
@@ -242,85 +205,13 @@ class settings_tenant_form extends \moodleform {
                 get_config('aiprovider_datacurso', 'licensekey')
             );
 
-        $services = \aiprovider_datacurso\provider::get_services();
-
-        foreach ($services as $service) {
-            $sid = $service['id'];
-
-            $data->{"ratelimit_{$sid}_enable"} =
-                \aiprovider_datacurso\local\tenant_config::get(
-                    'aiprovider_datacurso',
-                    $tenantid,
-                    "ratelimit_{$sid}_enable",
-                    get_config('aiprovider_datacurso', "ratelimit_{$sid}_enable")
-                );
-
-            $data->{"ratelimit_{$sid}_limit"} =
-                \aiprovider_datacurso\local\tenant_config::get(
-                    'aiprovider_datacurso',
-                    $tenantid,
-                    "ratelimit_{$sid}_limit",
-                    get_config('aiprovider_datacurso', "ratelimit_{$sid}_limit")
-                );
-            // Window value + unit.
-            $windowvalue =
-                \aiprovider_datacurso\local\tenant_config::get(
-                    'aiprovider_datacurso',
-                    $tenantid,
-                    "ratelimit_{$sid}_window_value"
-                );
-
-            $windowunit =
-                \aiprovider_datacurso\local\tenant_config::get(
-                    'aiprovider_datacurso',
-                    $tenantid,
-                    "ratelimit_{$sid}_window_unit"
-                );
-
-            // Fallback legacy JSON window.
-            if ($windowvalue === null || $windowunit === null) {
-                $window = get_config('aiprovider_datacurso', "ratelimit_{$sid}_window");
-                if ($window) {
-                    $decoded = json_decode($window);
-                    if ($windowvalue === null && !empty($decoded->value)) {
-                        $windowvalue = (int)$decoded->value;
-                    }
-                    if ($windowunit === null && !empty($decoded->unit)) {
-                        $windowunit = $decoded->unit;
-                    }
-                }
-            }
-
-            if ($windowvalue !== null) {
-                $data->{"ratelimit_{$sid}_window_value"} = (int)$windowvalue;
-            }
-            if ($windowunit !== null) {
-                $data->{"ratelimit_{$sid}_window_unit"} = $windowunit;
-            }
-
-            // Credits per action: stored map (tenant override or site-wide fallback),
-            // merged with the catalog default for any key not yet configured.
-            $storedcredit = \aiprovider_datacurso\local\tenant_config::get(
-                'aiprovider_datacurso',
-                $tenantid,
-                "ratelimit_{$sid}_creditperaction"
-            );
-            $storedcredit = (is_object($storedcredit) || is_array($storedcredit)) ? (array) $storedcredit : [];
-
-            $data->credit[$sid] = [];
-            foreach (\aiprovider_datacurso\provider::get_actions_for_service($sid) as $action) {
-                $key = $action['key'];
-                $data->credit[$sid][$key] = isset($storedcredit[$key]) ? (int) $storedcredit[$key] : (int) $action['default'];
-            }
-
-            $classname = "\\aiprovider_datacurso\\local\\ratelimit\\{$sid}";
-            if (class_exists($classname)) {
-                $serviceconfig = new $classname();
-                if (method_exists($serviceconfig, 'get_initial_data')) {
-                    $data = $serviceconfig->get_initial_data($sid, $data, $tenantid);
-                }
-            }
-        }
+        $sid = self::SERVICE;
+        $credit = limit_settings::get_credit_settings($sid, $tenantid);
+        $data->{"ratelimit_{$sid}_enable"} = $credit['enable'];
+        $data->{"ratelimit_{$sid}_limit"} = $credit['limit'];
+        $data->{"ratelimit_{$sid}_window_value"} = $credit['windowvalue'];
+        $data->{"ratelimit_{$sid}_window_unit"} = $credit['windowunit'];
+        $data->credit = [$sid => $credit['credit']];
 
         return $data;
     }
@@ -393,26 +284,28 @@ class settings_tenant_form extends \moodleform {
         if ($previouslicence === null && trim((string) ($values->licensekey ?? '')) === '') {
             unset($values->licensekey);
         }
-        tenant_config::save_from_form('aiprovider_datacurso', $tenantid, $values);
-
-        // Credits per action arrive as a nested {service: {key: value}} array, so they are
-        // saved explicitly here (as one JSON map per service) instead of through the generic
-        // save_from_form(), which would otherwise flatten the map and lose its keys.
-        if (isset($data->credit)) {
-            foreach (array_column(\aiprovider_datacurso\provider::get_services(), 'id') as $sid) {
-                $validkeys = array_column(\aiprovider_datacurso\provider::get_actions_for_service($sid), 'key');
-                $submitted = (array) ($data->credit[$sid] ?? []);
-
-                $map = [];
-                foreach ($validkeys as $key) {
-                    if (isset($submitted[$key])) {
-                        $map[$key] = max(0, (int) $submitted[$key]);
-                    }
-                }
-
-                tenant_config::set('aiprovider_datacurso', $tenantid, "ratelimit_{$sid}_creditperaction", json_encode($map));
+        // The provider's own limit is saved as the plugin settings pages save theirs, so both read the same values.
+        // A submission without its fields leaves it as it is.
+        $sid = self::SERVICE;
+        $credit = limit_settings::get_credit_settings($sid, $tenantid);
+        if (property_exists($values, "ratelimit_{$sid}_enable") || isset($values->credit[$sid])) {
+            limit_settings::save_credit_settings(
+                $sid,
+                property_exists($values, "ratelimit_{$sid}_enable")
+                    ? !empty($values->{"ratelimit_{$sid}_enable"}) : (bool) $credit['enable'],
+                (int) ($values->{"ratelimit_{$sid}_limit"} ?? $credit['limit']),
+                (int) ($values->{"ratelimit_{$sid}_window_value"} ?? $credit['windowvalue']),
+                (string) ($values->{"ratelimit_{$sid}_window_unit"} ?? $credit['windowunit']),
+                array_merge($credit['credit'], (array) ($values->credit[$sid] ?? [])),
+                $tenantid
+            );
+        }
+        foreach (array_keys((array) $values) as $name) {
+            if ($name === 'credit' || str_starts_with($name, "ratelimit_{$sid}_")) {
+                unset($values->$name);
             }
         }
+        tenant_config::save_from_form('aiprovider_datacurso', $tenantid, $values);
 
         // The licence decides the region that serves this tenant: drop the region kept for the
         // previous licence so the next request resolves it for the new one.

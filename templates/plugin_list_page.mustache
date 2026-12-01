@@ -19,7 +19,7 @@
 
     Table of the Datacurso suite plugins in the plugins tab of the provider reports: name, description,
     whether the plugin is installed, a switch that enables or disables it in the provider (installed
-    plugins only), a link to its settings page in the provider (only when the plugin adds its own fields)
+    plugins only), a link to its settings page in the provider (for every installed plugin)
     and an icon link to its page on moodle.org. The switch follows the core AI "Actions" tables.
 
     Classes required for JS:
@@ -48,7 +48,7 @@
         * enabled bool - Whether the plugin is enabled in the provider.
         * hastoggle bool - Whether to show the switch (installed plugins, for users who may manage them).
         * toggle object - Context of the core/toggle switch; present when hastoggle is true.
-        * hassettings bool - Whether to show the settings link (only plugins with their own fields).
+        * hassettings bool - Whether to show the settings link (installed plugins).
         * settingsurl string - Settings page of the plugin in the provider; empty when hassettings is false.
 
     Example context (json):

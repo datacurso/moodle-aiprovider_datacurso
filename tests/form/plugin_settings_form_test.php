@@ -16,7 +16,9 @@
 
 namespace aiprovider_datacurso\form;
 
+use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\tenant_resolver;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -101,12 +103,12 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        $this->assertSame(['component' => 'local_dttutor', 'enabled' => 1], plugin_settings_form::current_data('local_dttutor'));
+        $this->assertSame(1, plugin_settings_form::current_data('local_dttutor', tenant_resolver::NO_TENANT)['enabled']);
 
-        plugin_settings_form::save('local_dttutor', (object) ['enabled' => 0]);
+        plugin_settings_form::save('local_dttutor', (object) ['enabled' => 0], tenant_resolver::NO_TENANT);
 
-        $this->assertFalse(plugin_settings::is_enabled('local_dttutor'));
-        $this->assertSame(0, plugin_settings_form::current_data('local_dttutor')['enabled']);
+        $this->assertFalse(plugin_settings::is_enabled('local_dttutor', tenant_resolver::NO_TENANT));
+        $this->assertSame(0, plugin_settings_form::current_data('local_dttutor', tenant_resolver::NO_TENANT)['enabled']);
         $rows = array_values($DB->get_records(
             'config_log',
             ['plugin' => 'aiprovider_datacurso', 'name' => 'plugin_enabled_local_dttutor'],
@@ -125,7 +127,7 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        $form = new plugin_settings_form(null, ['component' => 'local_fakesuite']);
+        $form = new plugin_settings_form(null, ['component' => 'local_fakesuite', 'tenantid' => tenant_resolver::NO_TENANT]);
         $html = $form->render();
         $this->assertStringContainsString('name="enabled"', $html);
         $this->assertStringContainsString('name="fakefield"', $html);
@@ -134,10 +136,335 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->assertSame([], $form->validation(['fakefield' => 'good'], []));
 
         // A plugin without extension only has the "Enabled" field.
-        $plain = new plugin_settings_form(null, ['component' => 'local_forum_ai']);
+        $plain = new plugin_settings_form(null, ['component' => 'local_forum_ai', 'tenantid' => tenant_resolver::NO_TENANT]);
         $html = $plain->render();
         $this->assertStringContainsString('name="enabled"', $html);
         $this->assertStringNotContainsString('name="fakefield"', $html);
         $this->assertSame([], $plain->validation(['enabled' => 1], []));
+    }
+    /**
+     * The form shows the credit limit and the request limit of every plugin, and never the license key.
+     *
+     * The license key lives only on the settings page of the provider itself.
+     */
+    public function test_form_shows_both_limits_and_no_license_key(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render();
+
+        foreach (
+            [
+                'enabled',
+                'creditlimit_enable', 'creditlimit_limit', 'creditlimit_windowvalue', 'creditlimit_windowunit',
+                'creditperaction[default]',
+                'requestlimit_enable', 'requestlimit_limit', 'requestlimit_windowvalue', 'requestlimit_windowunit',
+            ] as $name
+        ) {
+            $this->assertStringContainsString('name="' . $name . '"', $html, $name);
+        }
+        $this->assertStringNotContainsString('licensekey', $html);
+    }
+
+    /**
+     * The numbers of both limits are validated: credit values may be 0 (unlimited), requests and windows need 1 or more.
+     */
+    public function test_validation_of_both_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $form = new plugin_settings_form(null, ['component' => 'local_socialcert']);
+
+        $errors = $form->validation([
+            'creditlimit_limit' => -5,
+            'creditlimit_windowvalue' => 0,
+            'creditperaction' => ['default' => -1],
+            'requestlimit_limit' => 0,
+            'requestlimit_windowvalue' => 0,
+        ], []);
+
+        foreach (
+            [
+                'creditlimit_limit', 'creditlimit_windowgroup', 'creditperaction[default]',
+                'requestlimit_limit', 'requestlimit_windowgroup',
+            ] as $name
+        ) {
+            $this->assertNotEmpty($errors[$name] ?? '', $name);
+        }
+
+        $this->assertSame([], $form->validation([
+            'creditlimit_limit' => 0,
+            'creditlimit_windowvalue' => 1,
+            'creditperaction' => ['default' => 0],
+            'requestlimit_limit' => 1,
+            'requestlimit_windowvalue' => 1,
+        ], []));
+    }
+
+    /**
+     * Saving stores both limits and reopening the form prefills them, with the config names of before.
+     *
+     * MDL-INT-001: persistence of the limits of a plugin.
+     */
+    public function test_save_and_reload_both_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $before = plugin_settings_form::current_data('local_socialcert', tenant_resolver::NO_TENANT);
+        $this->assertSame(0, $before['requestlimit_enable']);
+        $this->assertSame(0, $before['creditlimit_enable']);
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'enabled' => 1,
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 40,
+            'creditlimit_windowvalue' => 2,
+            'creditlimit_windowunit' => 'days',
+            'creditperaction' => ['default' => 4],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 3,
+            'requestlimit_windowvalue' => 30,
+            'requestlimit_windowunit' => 'minutes',
+        ], tenant_resolver::NO_TENANT);
+
+        $this->assertSame('40', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_limit'));
+        $this->assertSame('3', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_limit'));
+
+        $current = plugin_settings_form::current_data('local_socialcert', tenant_resolver::NO_TENANT);
+        $this->assertSame(1, $current['creditlimit_enable']);
+        $this->assertSame(40, $current['creditlimit_limit']);
+        $this->assertSame(2, $current['creditlimit_windowvalue']);
+        $this->assertSame('days', $current['creditlimit_windowunit']);
+        $this->assertSame(['default' => 4], $current['creditperaction']);
+        $this->assertSame(1, $current['requestlimit_enable']);
+        $this->assertSame(3, $current['requestlimit_limit']);
+        $this->assertSame(30, $current['requestlimit_windowvalue']);
+        $this->assertSame('minutes', $current['requestlimit_windowunit']);
+    }
+
+    /**
+     * Jedomi has the credit limit and no request limit; when Jedomi is installed, its extension fields stay next to them.
+     *
+     * The fields of an extension are covered without Jedomi by test_form_adds_extension_fields_and_validation, so the
+     * Jedomi specific checks only run on sites where its extension class exists (CI installs the provider alone).
+     */
+    public function test_jedomi_extension_fields_work_next_to_the_limits(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $hasjedomi = class_exists(\local_jedomi\aiprovider\settings_extension::class);
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_jedomi']))->render();
+        $this->assertStringNotContainsString('requestlimit', $html);
+        $this->assertStringContainsString('name="creditperaction[chat]"', $html);
+
+        $current = plugin_settings_form::current_data('local_jedomi', tenant_resolver::NO_TENANT);
+        $this->assertArrayHasKey('creditlimit_limit', $current);
+        $this->assertArrayNotHasKey('requestlimit_limit', $current);
+
+        plugin_settings_form::save('local_jedomi', (object) [
+            'enabled' => 1,
+            'ai_timeout' => 45,
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 7,
+            'creditlimit_windowvalue' => 1,
+            'creditlimit_windowunit' => 'hours',
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 7,
+        ], tenant_resolver::NO_TENANT);
+
+        $this->assertSame(7, limit_settings::get_credit_settings('local_jedomi', tenant_resolver::NO_TENANT)['limit']);
+        // The request limit is only for the supported services: nothing of it is saved here.
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_jedomi_requests_enable'));
+
+        if ($hasjedomi) {
+            $this->assertStringContainsString('name="ai_timeout"', $html);
+            $this->assertStringContainsString('name="max_tokens"', $html);
+            $this->assertArrayHasKey('ai_timeout', $current);
+            $this->assertSame('45', get_config('local_jedomi', 'ai_timeout'));
+        }
+    }
+
+    /**
+     * Saving needs the manageconfig capability for the limits too, and writes nothing without it.
+     */
+    public function test_limits_are_not_saved_without_manageconfig(): void {
+        $this->resetAfterTest();
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        try {
+            $data = (object) ['requestlimit_enable' => 1, 'requestlimit_limit' => 2];
+            plugin_settings_form::save('local_socialcert', $data, tenant_resolver::NO_TENANT);
+            $this->fail('A user without manageconfig must not change the limits.');
+        } catch (\required_capability_exception $e) {
+            $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_enable'));
+        }
+    }
+
+    /**
+     * The settings page of a plugin warns when its two limits contradict, and saving is still allowed.
+     */
+    public function test_warning_when_the_limits_contradict(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->assertNull(plugin_settings_form::get_limit_warning('local_socialcert', tenant_resolver::NO_TENANT));
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 10,
+            'creditlimit_windowvalue' => 1,
+            'creditlimit_windowunit' => 'hours',
+            'creditperaction' => ['default' => 3],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 2,
+            'requestlimit_windowvalue' => 1,
+            'requestlimit_windowunit' => 'hours',
+        ], tenant_resolver::NO_TENANT);
+
+        $this->assertSame(
+            get_string('limitconflict_creditneverreached', 'aiprovider_datacurso'),
+            plugin_settings_form::get_limit_warning('local_socialcert', tenant_resolver::NO_TENANT)
+        );
+        $this->assertSame('2', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_limit'));
+    }
+
+    /**
+     * Only Share Certificate AI shows the request limit; the other plugins have the credit limit only.
+     */
+    public function test_request_limit_section_only_for_the_supported_service(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_coursegen']))->render();
+        $this->assertStringContainsString('name="creditlimit_limit"', $html);
+        $this->assertStringNotContainsString('requestlimit', $html);
+        $current = plugin_settings_form::current_data('local_coursegen', tenant_resolver::NO_TENANT);
+        $this->assertArrayNotHasKey('requestlimit_enable', $current);
+
+        $data = (object) ['requestlimit_enable' => 1, 'requestlimit_limit' => 2];
+        plugin_settings_form::save('local_coursegen', $data, tenant_resolver::NO_TENANT);
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_coursegen_requests_enable'));
+
+        $this->assertStringContainsString(
+            'name="requestlimit_limit"',
+            (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render()
+        );
+    }
+
+    /**
+     * Create two tenants.
+     *
+     * @return int[] Ids of the two tenants.
+     */
+    private function create_two_tenants(): array {
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Tenants exist only on Moodle Workplace.');
+        }
+        $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+        return [(int) $tenants->create_tenant()->id, (int) $tenants->create_tenant()->id];
+    }
+
+    /**
+     * Two tenants edit the limits of the same plugin without touching each other, and a tenant that saved nothing
+     * sees the site-wide values.
+     */
+    public function test_limits_are_saved_and_shown_per_tenant(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [$first, $second] = $this->create_two_tenants();
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 55,
+            'creditlimit_windowvalue' => 1,
+            'creditlimit_windowunit' => 'hours',
+            'creditperaction' => ['default' => 2],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 6,
+            'requestlimit_windowvalue' => 1,
+            'requestlimit_windowunit' => 'days',
+        ], tenant_resolver::NO_TENANT);
+        plugin_settings_form::save('local_socialcert', (object) [
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 7,
+            'creditlimit_windowvalue' => 3,
+            'creditlimit_windowunit' => 'days',
+            'creditperaction' => ['default' => 4],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 2,
+            'requestlimit_windowvalue' => 30,
+            'requestlimit_windowunit' => 'minutes',
+        ], $first);
+
+        $one = plugin_settings_form::current_data('local_socialcert', $first);
+        $this->assertSame([7, 3, 'days', 2, 30, 'minutes'], [
+            $one['creditlimit_limit'], $one['creditlimit_windowvalue'], $one['creditlimit_windowunit'],
+            $one['requestlimit_limit'], $one['requestlimit_windowvalue'], $one['requestlimit_windowunit'],
+        ]);
+        $this->assertSame(['default' => 4], $one['creditperaction']);
+
+        // The second tenant saved nothing: it inherits the site-wide values.
+        $two = plugin_settings_form::current_data('local_socialcert', $second);
+        $this->assertSame([55, 1, 'hours', 6, 1, 'days'], [
+            $two['creditlimit_limit'], $two['creditlimit_windowvalue'], $two['creditlimit_windowunit'],
+            $two['requestlimit_limit'], $two['requestlimit_windowvalue'], $two['requestlimit_windowunit'],
+        ]);
+        $this->assertSame(['default' => 2], $two['creditperaction']);
+        $this->assertSame('55', get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_limit'));
+    }
+
+    /**
+     * The request limiter counts with the limit saved for the tenant of the user through the plugin page.
+     */
+    public function test_the_limiter_counts_with_the_limit_saved_for_the_tenant(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        [$first, $second] = $this->create_two_tenants();
+        $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+        $user = $this->getDataGenerator()->create_user();
+        $other = $this->getDataGenerator()->create_user();
+        $tenants->allocate_user((int) $user->id, $first);
+        $tenants->allocate_user((int) $other->id, $second);
+
+        plugin_settings_form::save('local_socialcert', (object) [
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 1,
+            'requestlimit_windowvalue' => 1,
+            'requestlimit_windowunit' => 'days',
+        ], $first);
+
+        $this->assertSame(0, \aiprovider_datacurso\local\request_limiter::consume('local_socialcert', (int) $user->id, 1000));
+        $refused = \aiprovider_datacurso\local\request_limiter::consume('local_socialcert', (int) $user->id, 1001);
+        $this->assertGreaterThan(0, $refused);
+        $this->assertSame(0, \aiprovider_datacurso\local\request_limiter::consume('local_socialcert', (int) $other->id, 1001));
+    }
+
+    /**
+     * A tenant manager saves the limits of their own tenant, never those of another tenant.
+     */
+    public function test_a_tenant_manager_cannot_save_limits_of_another_tenant(): void {
+        $this->resetAfterTest();
+        [$first, $second] = $this->create_two_tenants();
+        $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+        $manager = $this->getDataGenerator()->create_user();
+        $tenants->allocate_user((int) $manager->id, $first);
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:manageconfig', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $manager->id, \context_system::instance());
+        $this->setUser($manager);
+
+        $data = (object) ['creditlimit_enable' => 1, 'creditlimit_limit' => 5];
+        plugin_settings_form::save('local_coursegen', $data, $first);
+        $this->assertSame(5, limit_settings::get_credit_settings('local_coursegen', $first)['limit']);
+
+        try {
+            plugin_settings_form::save('local_coursegen', $data, $second);
+            $this->fail('A tenant manager must not change another tenant.');
+        } catch (\moodle_exception $e) {
+            $this->assertNull(\aiprovider_datacurso\local\tenant_config::get_stored(
+                'aiprovider_datacurso',
+                $second,
+                'ratelimit_local_coursegen_limit'
+            ));
+        }
     }
 }

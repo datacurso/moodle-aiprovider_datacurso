@@ -284,6 +284,46 @@ function xmldb_aiprovider_datacurso_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026111101, 'aiprovider', 'datacurso');
     }
 
+    if ($oldversion < 2026112400) {
+        // A site that ran 1.8.0 or 1.9.0 of MOODLE_405_STABLE (2026111100 to 2026111900) and then moved to
+        // this branch skips the 2026111001 repair, numbered below its version, and misses the table of the
+        // settings per tenant and the tenant and licence of each consumption record. Run the same repair
+        // again; a site that already has them is left as it is.
+        aiprovider_datacurso_create_tenant_config_table($dbman);
+        aiprovider_datacurso_create_consumption_table($dbman);
+        aiprovider_datacurso_add_consumption_tenancy($dbman);
+
+        upgrade_plugin_savepoint(true, 2026112400, 'aiprovider', 'datacurso');
+    }
+
+    if ($oldversion < 2026113001) {
+        // Counters of the per-user request limit, kept in Moodle (same table as the Moodle 4.5 line).
+        $table = new xmldb_table('aiprovider_datacurso_reqlimit');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('service', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('windowstart', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('requests', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+
+        $table->add_index('userid_service', XMLDB_INDEX_UNIQUE, ['userid', 'service']);
+
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        // A site that ran release 1.10.0 of MOODLE_405_STABLE (2026113000) and then moved to this branch skips
+        // every earlier step, so the Workplace schema is repaired once more; a site that has it is left as it is.
+        aiprovider_datacurso_create_tenant_config_table($dbman);
+        aiprovider_datacurso_create_consumption_table($dbman);
+        aiprovider_datacurso_add_consumption_tenancy($dbman);
+
+        upgrade_plugin_savepoint(true, 2026113001, 'aiprovider', 'datacurso');
+    }
+
     return true;
 }
 

@@ -376,4 +376,25 @@ final class plugin_settings_test extends \advanced_testcase {
         $this->assertSame('0', get_config('aiprovider_datacurso', 'plugin_enabled_local_forum_ai'));
         $this->assertFalse($DB->record_exists('aiprovider_datacurso_tenant_config', ['name' => 'plugin_enabled_local_forum_ai']));
     }
+    /**
+     * The settings page names the scope it edits: the site default, or the tenant by its name.
+     */
+    public function test_describe_scope_names_the_tenant(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            get_string('pluginscope_site_desc', 'aiprovider_datacurso'),
+            plugin_settings::describe_scope(tenant_resolver::NO_TENANT)
+        );
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Tenants exist only on Moodle Workplace.');
+        }
+        $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+        $tenant = $tenants->create_tenant(['name' => 'Acme Corp']);
+
+        $line = plugin_settings::describe_scope((int) $tenant->id);
+
+        $this->assertStringContainsString('Acme Corp', $line);
+        $this->assertSame(get_string('pluginscope_tenant_named', 'aiprovider_datacurso', 'Acme Corp'), $line);
+    }
 }
