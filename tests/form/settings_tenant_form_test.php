@@ -86,7 +86,13 @@ final class settings_tenant_form_test extends \advanced_testcase {
         $this->resetAfterTest();
         $tenantid = $this->login_tenant_admin();
         \aiprovider_datacurso\local\limit_settings::save_credit_settings(
-            'local_socialcert', true, 50, 2, 'days', ['default' => 4], $tenantid
+            'local_socialcert',
+            true,
+            50,
+            2,
+            'days',
+            ['default' => 4],
+            $tenantid
         );
 
         settings_tenant_form::save((object) [
@@ -100,8 +106,13 @@ final class settings_tenant_form_test extends \advanced_testcase {
 
         $own = \aiprovider_datacurso\local\limit_settings::get_credit_settings('aiprovider_datacurso', $tenantid);
         $this->assertSame(
-            ['enable' => 1, 'limit' => 300, 'windowvalue' => 3, 'windowunit' => 'minutes',
-                'credit' => ['text' => 2, 'image' => 40]],
+            [
+                'enable' => 1,
+                'limit' => 300,
+                'windowvalue' => 3,
+                'windowunit' => 'minutes',
+                'credit' => ['text' => 2, 'image' => 40],
+            ],
             $own
         );
         $this->assertSame(
