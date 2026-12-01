@@ -31,7 +31,7 @@ class hook_listener {
      * Extend the AI provider configuration form for Datacurso.
      *
      * This method is triggered by the hook after_ai_provider_form_hook
-     * to append custom elements, including the Rate Limit configuration.
+     * to append custom elements: the license key and the limits of the provider's own actions.
      *
      * @param after_ai_provider_form_hook $hook The hook object containing the form instance.
      */
@@ -64,89 +64,21 @@ class hook_listener {
             )
         );
 
-        // Rate Limit Settings (For Service).
-        $services = \aiprovider_datacurso\provider::get_services();
-        \core_collator::asort_array_of_arrays_by_key($services, 'name');
+        // The limits of each suite plugin are edited on the settings page of the plugin (plugins list), as on the
+        // 4.5 line. Only the provider's own text and image actions are limited here, next to the license key.
+        $mform->addElement(
+            'static',
+            'ratelimits_moved',
+            get_string('ratelimits_heading', 'aiprovider_datacurso'),
+            get_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
+                'url' => (new \moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
+            ])
+        );
 
         // Saved config of the instance being edited (empty for a new one): the hook does not receive it.
         $config = self::get_edited_instance_config();
-
-        foreach ($services as $service) {
-            $sid = $service['id'];
-            $sname = $service['name'];
-
-            // Service Header for Rate Limit section.
-            $mform->addElement(
-                'header',
-                "ratelimit_{$sid}_header",
-                format_string($sname)
-            );
-
-            // Generic Rate Limit fields (Enabled, Limit, Window).
-            $mform->addElement(
-                'advcheckbox',
-                "ratelimit_{$sid}_enable",
-                get_string('ratelimit_enable', 'aiprovider_datacurso'),
-                get_string('ratelimit_enable_desc', 'aiprovider_datacurso')
-            );
-            $mform->setType("ratelimit_{$sid}_enable", PARAM_BOOL);
-
-            $mform->addElement(
-                'text',
-                "ratelimit_{$sid}_limit",
-                get_string('ratelimit_limit', 'aiprovider_datacurso'),
-                ['size' => 10]
-            );
-            $mform->setType("ratelimit_{$sid}_limit", PARAM_INT);
-            // The credit budget enforced per window comes from the catalogue (e.g. 2000 credits
-            // for local_coursegen) -- it belongs on the "limit" field, not the window length.
-            $mform->setDefault("ratelimit_{$sid}_limit", \aiprovider_datacurso\provider::get_default_window_limit($sid));
-            $mform->addHelpButton("ratelimit_{$sid}_limit", 'ratelimit_limit', 'aiprovider_datacurso');
-            $mform->hideIf("ratelimit_{$sid}_limit", "ratelimit_{$sid}_enable", 'eq', 0);
-
-            $options = [
-                'seconds' => get_string('seconds'),
-                'minutes' => get_string('minutes'),
-                'hours' => get_string('hours'),
-                'days' => get_string('days'),
-                'months' => get_string('months'),
-                'years' => get_string('years'),
-            ];
-
-            // Time window: value and unit grouped under a single label with one help button,
-            // mirroring the 4.5 configuration form. Element names are kept flat (no group
-            // prefix) so the stored instance config keys stay ratelimit_{sid}_window_value/_unit.
-            $window = [
-                $mform->createElement(
-                    'text',
-                    "ratelimit_{$sid}_window_value",
-                    get_string('ratelimit_window_value', 'aiprovider_datacurso'),
-                    ['size' => 5]
-                ),
-                $mform->createElement(
-                    'select',
-                    "ratelimit_{$sid}_window_unit",
-                    get_string('ratelimit_window_unit', 'aiprovider_datacurso'),
-                    $options
-                ),
-            ];
-            $mform->addGroup(
-                $window,
-                "ratelimit_{$sid}_window",
-                get_string('ratelimit_window', 'aiprovider_datacurso'),
-                ' ',
-                false
-            );
-            $mform->setType("ratelimit_{$sid}_window_value", PARAM_INT);
-            $mform->setType("ratelimit_{$sid}_window_unit", PARAM_ALPHANUMEXT);
-            // Window length defaults to "1 hour", mirroring 4.5's config_form::current_data().
-            $mform->setDefault("ratelimit_{$sid}_window_value", 1);
-            $mform->setDefault("ratelimit_{$sid}_window_unit", 'hours');
-            $mform->addHelpButton("ratelimit_{$sid}_window", 'ratelimit_window', 'aiprovider_datacurso');
-            $mform->hideIf("ratelimit_{$sid}_window", "ratelimit_{$sid}_enable", 'eq', 0);
-
-            self::add_credit_per_action_fields($mform, $sid, $config);
-        }
+        self::add_own_limit_fields($mform, $config);
+        self::add_preserved_limit_fields($mform, $config);
 
         $mform->addElement(
             'header',
@@ -184,38 +116,91 @@ class hook_listener {
     /**
      * Values the credits-per-action fields of a service are prefilled with.
      *
-     * The saved value of each action, then the catalogue default. For Jedomi, a saved
-     * `ratelimit_local_jedomi_credit_default` (saved while Jedomi had a single action) prefills every
-     * action before the catalogue, as provider::get_credit_for_action() does, so saving the form keeps
-     * that value on every action instead of the catalogue defaults.
+     * Kept for the callers of the instance form; the rule lives in {@see \aiprovider_datacurso\local\limit_settings}.
      *
      * @param string $sid Service identifier.
      * @param array $config Saved instance config, keyed by setting name.
-     * @return array<string, int> Action key => credits.
+     * @return array<int|string, int> Action key => credits.
      */
     public static function get_credit_defaults(string $sid, array $config): array {
-        $legacy = $sid === 'local_jedomi' ? ($config["ratelimit_{$sid}_credit_default"] ?? null) : null;
-
-        $credits = [];
-        foreach (\aiprovider_datacurso\provider::get_actions_for_service($sid) as $action) {
-            $key = $action['key'];
-            $credits[$key] = (int) ($config["ratelimit_{$sid}_credit_{$key}"] ?? $legacy ?? $action['default']);
-        }
-        return $credits;
+        return \aiprovider_datacurso\local\limit_settings::get_credit_defaults($sid, $config);
     }
 
     /**
-     * Add the "Credits per action" block for a service: a bold title and description,
-     * then one PARAM_INT text field per action of the service (flat-keyed per D1:
-     * `ratelimit_{sid}_credit_{actionkey}`), each with a help button and prefilled
-     * from get_credit_defaults(), hidden together with the rest of the service's
-     * rate-limit fields when the service is disabled.
+     * Add the credit limit of the provider's own text and image actions: enable, limit, window and credits per action.
+     *
+     * These are the only limits left in the instance form, the equivalent of the limits the 4.5 line keeps next to the
+     * license key. Element names stay flat so the stored instance config keys are `ratelimit_{sid}_enable`, `_limit`,
+     * `_window_value`, `_window_unit` and `_credit_{actionkey}`.
+     *
+     * Core's ai_provider_form has no server-side validation() seam for hook-added fields, so the numbers are
+     * validated in the browser and normalised again when the settings are read.
      *
      * @param \MoodleQuickForm $mform
-     * @param string $sid Service identifier.
      * @param array $config Saved config of the edited instance, empty for a new one.
      */
-    private static function add_credit_per_action_fields(\MoodleQuickForm $mform, string $sid, array $config): void {
+    private static function add_own_limit_fields(\MoodleQuickForm $mform, array $config): void {
+        $sid = 'aiprovider_datacurso';
+
+        $mform->addElement('header', "ratelimit_{$sid}_header", get_string('providerlimits_heading', 'aiprovider_datacurso'));
+
+        $mform->addElement(
+            'advcheckbox',
+            "ratelimit_{$sid}_enable",
+            get_string('ratelimit_enable', 'aiprovider_datacurso'),
+            get_string('ratelimit_enable_desc', 'aiprovider_datacurso')
+        );
+        $mform->setType("ratelimit_{$sid}_enable", PARAM_BOOL);
+
+        $mform->addElement(
+            'text',
+            "ratelimit_{$sid}_limit",
+            get_string('ratelimit_limit', 'aiprovider_datacurso'),
+            ['size' => 10]
+        );
+        $mform->setType("ratelimit_{$sid}_limit", PARAM_INT);
+        // The credit budget enforced per window comes from the catalogue; it belongs on the "limit" field, not on the
+        // window length.
+        $mform->setDefault("ratelimit_{$sid}_limit", \aiprovider_datacurso\provider::get_default_window_limit($sid));
+        $mform->addHelpButton("ratelimit_{$sid}_limit", 'ratelimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf("ratelimit_{$sid}_limit", "ratelimit_{$sid}_enable", 'eq', 0);
+
+        $options = [
+            'seconds' => get_string('seconds'),
+            'minutes' => get_string('minutes'),
+            'hours' => get_string('hours'),
+            'days' => get_string('days'),
+            'months' => get_string('months'),
+            'years' => get_string('years'),
+        ];
+        $window = [
+            $mform->createElement(
+                'text',
+                "ratelimit_{$sid}_window_value",
+                get_string('ratelimit_window_value', 'aiprovider_datacurso'),
+                ['size' => 5]
+            ),
+            $mform->createElement(
+                'select',
+                "ratelimit_{$sid}_window_unit",
+                get_string('ratelimit_window_unit', 'aiprovider_datacurso'),
+                $options
+            ),
+        ];
+        $mform->addGroup(
+            $window,
+            "ratelimit_{$sid}_window",
+            get_string('ratelimit_window', 'aiprovider_datacurso'),
+            ' ',
+            false
+        );
+        $mform->setType("ratelimit_{$sid}_window_value", PARAM_INT);
+        $mform->setType("ratelimit_{$sid}_window_unit", PARAM_ALPHANUMEXT);
+        $mform->setDefault("ratelimit_{$sid}_window_value", 1);
+        $mform->setDefault("ratelimit_{$sid}_window_unit", 'hours');
+        $mform->addHelpButton("ratelimit_{$sid}_window", 'ratelimit_window', 'aiprovider_datacurso');
+        $mform->hideIf("ratelimit_{$sid}_window", "ratelimit_{$sid}_enable", 'eq', 0);
+
         $mform->addElement(
             'static',
             "ratelimit_{$sid}_creditperaction_head",
@@ -242,11 +227,38 @@ class hook_listener {
             $mform->setDefault($field, $defaults[$key]);
             $mform->addHelpButton($field, 'ratelimit_creditperaction', 'aiprovider_datacurso');
             $mform->hideIf($field, "ratelimit_{$sid}_enable", 'eq', 0);
-
-            // Core's ai_provider_form has no server-side validation() seam for hook-added
-            // fields (unlike 4.5's config_form::validation()), so credits-per-action must be
-            // validated client-side, mirroring the 4.5 form's "positive integer" check.
             $mform->addRule($field, get_string('err_positiveint', 'form'), 'regex', '/^[1-9]\d*$/', 'client');
+        }
+    }
+
+    /**
+     * Carry the saved limits of the suite plugins in hidden fields.
+     *
+     * ai/configure.php stores exactly the submitted fields as the config of the instance, so without these fields
+     * saving the instance form (to change the license key, say) would erase the limits that are edited on the
+     * settings page of each plugin. Only keys that are already saved get a field, so a new instance keeps the
+     * catalogue defaults.
+     *
+     * @param \MoodleQuickForm $mform
+     * @param array $config Saved config of the edited instance, empty for a new one.
+     */
+    private static function add_preserved_limit_fields(\MoodleQuickForm $mform, array $config): void {
+        // Fields of the provider's own actions are already visible in the form, children of a group included.
+        $own = ['enable', 'limit', 'window_value', 'window_unit'];
+        foreach (array_column(\aiprovider_datacurso\provider::get_actions_for_service('aiprovider_datacurso'), 'key') as $key) {
+            $own[] = "credit_{$key}";
+        }
+        $visible = array_map(static fn(string $name): string => "ratelimit_aiprovider_datacurso_{$name}", $own);
+
+        foreach (array_keys($config) as $name) {
+            if (!is_string($name) || !preg_match('/^ratelimit_[a-z0-9_]+$/', $name)) {
+                continue;
+            }
+            if (in_array($name, $visible, true) || $mform->elementExists($name)) {
+                continue;
+            }
+            $mform->addElement('hidden', $name);
+            $mform->setType($name, PARAM_RAW);
         }
     }
 

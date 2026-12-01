@@ -31,16 +31,16 @@ use aiprovider_datacurso\local\suite_plugins;
  */
 final class plugin_list_page_test extends \advanced_testcase {
     /**
-     * Each suite plugin is listed with its state; the settings link only when the plugin adds its own fields.
+     * Each suite plugin is listed with its state; every installed plugin has a settings link.
      *
      * S1: the table lists the nine plugins with Enabled and Settings columns.
      */
-    public function test_rows_show_state_and_settings_link_only_for_plugins_with_extra_settings(): void {
+    public function test_rows_show_state_and_a_settings_link_for_every_installed_plugin(): void {
         global $DB;
         $this->resetAfterTest();
 
         set_config('plugin_enabled_local_forum_ai', '0', 'aiprovider_datacurso');
-        // Forum AI is installed but ships no settings extension: state only, no settings link.
+        // Forum AI is installed and ships no settings extension: it still has its limits page.
         set_config('version', 2026010100, 'local_forum_ai');
         // Pretend one plugin is not installed, whatever the test site has.
         $DB->delete_records('config_plugins', ['plugin' => 'local_coursegen']);
@@ -58,8 +58,11 @@ final class plugin_list_page_test extends \advanced_testcase {
         $forumai = $rows['local_forum_ai'];
         $this->assertTrue($forumai['installed']);
         $this->assertFalse($forumai['enabled']);
-        $this->assertFalse($forumai['hassettings']);
-        $this->assertSame('', $forumai['settingsurl']);
+        $this->assertTrue($forumai['hassettings']);
+        $this->assertSame(
+            (new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => 'local_forum_ai']))->out(false),
+            $forumai['settingsurl']
+        );
 
         foreach ($rows as $component => $row) {
             $this->assertSame(get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso'), $row['name']);

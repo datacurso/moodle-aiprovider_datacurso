@@ -199,13 +199,18 @@ To view the reports, go to `Site administration > Reports > General report Datac
 
 ## Rate limits and credits per action
 
-Window limits and the estimated credits per action are configured directly on the provider
-instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`),
-next to the license key: one section per service, with an enable/limit/time-window group plus a
-credits field for each action the service can trigger. There is no separate configuration page,
-no per-user token limits, and no per-service user allowlist: access control is handled entirely
-by Moodle permissions, and consumption limits are enforced centrally by the Datacurso service
-against the values sent from this form.
+The limits of each Datacurso plugin are edited on its own settings page: open
+`Site administration > Reports > General report Datacurso AI`, go to the **plugins list** tab and use the **Settings**
+link of the plugin (`/ai/provider/datacurso/admin/plugin_settings.php?component=<plugin>`). The page has the
+**Enabled** switch, the **credit limit** (enable, credits per window, window and estimated credits per action) and, only
+for Share Certificate AI, the **request limit**. The values are validated on the server and kept in the configuration of
+the enabled Datacurso provider instance, so the limiter and the consumer plugins read them from there; the provider
+instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`) keeps the license key and
+the limit of the provider's own text and image actions, and points to the plugins list. The **Configuration** tab of the
+report has no form: it shows whether the provider is enabled and opens the provider instance in a new browser tab.
+There are no per-user token limits and no per-service user allowlist: access control is handled entirely by Moodle
+permissions, and consumption limits are enforced centrally by the Datacurso service against the values saved there.
+Without an enabled provider instance the limits cannot be saved (the page says so and only "Enabled" can be saved).
 
 Each service declares how many credits each of its actions consumes; the provider sends that value to the token manager
 (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the consumption of
@@ -224,7 +229,18 @@ extra parameter:
 
 Any other Jedomi route (such as `/jedomi/v1/files/extract`, which is not billed) uses the `default` value. A single
 value saved before version 2.3.0 (`ratelimit_local_jedomi_credit_default`) keeps applying to every Jedomi action, and
-prefills every Jedomi action of the provider form, until the form is saved again.
+prefills every Jedomi action of its settings page, until the page is saved again.
+
+### Request limit
+
+The credit limit is counted by the Datacurso service after the AI answers, so a user who sends many requests at the same
+time can exceed it. For Share Certificate AI (`local_socialcert`) its settings page has a second, independent
+limit below the credit limit: the **request limit** (off by default; requests per window, 10 by default and at least 1, and
+a window in minutes, hours or days). Moodle counts it before each request is sent, under a lock, so simultaneous
+requests of one user cannot exceed it. Every request counts, even one that later fails, and a refused request is not
+sent: it fails with the same "rate limit exceeded, try again on ..." error the service gives. The counters are kept in
+the table `aiprovider_datacurso_reqlimit` (declared, exported and deleted by the Privacy API) and never leave Moodle.
+Requests without a user (cli, cron) and the other services are not limited.
 
 ## Actions
 

@@ -118,13 +118,38 @@ class plugin_settings {
     }
 
     /**
-     * Whether a plugin has settings beyond "Enabled", that is, whether it ships a settings extension.
+     * Whether a plugin has a settings page in the provider.
+     *
+     * Every suite plugin has one (its credit limit and request limit), and so does any component that ships a
+     * settings extension.
      *
      * @param string $component Frankenstyle component name.
      * @return bool
      */
     public static function has_settings(string $component): bool {
-        return self::get_extension($component) !== null;
+        return suite_plugins::is_suite_plugin($component) || self::get_extension($component) !== null;
+    }
+
+    /**
+     * Whether the current user may change the configuration of the provider and its plugins.
+     *
+     * Viewing the reports (`viewreports`) and changing the settings or the limits (`manageconfig`) are separate
+     * capabilities; the second one is a site configuration risk.
+     *
+     * @return bool
+     */
+    public static function can_manage(): bool {
+        return has_capability('aiprovider/datacurso:manageconfig', \context_system::instance());
+    }
+
+    /**
+     * Stop unless the current user may change the configuration.
+     *
+     * @return void
+     * @throws \required_capability_exception
+     */
+    public static function require_manage_capability(): void {
+        require_capability('aiprovider/datacurso:manageconfig', \context_system::instance());
     }
 
     /**
