@@ -15,7 +15,8 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings of one Datacurso suite plugin: "Enabled" plus the fields of the plugin's extension.
+ * Settings of one Datacurso suite plugin: "Enabled", its credit limit and request limit, and the fields of the
+ * plugin's extension.
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -24,6 +25,7 @@
  */
 
 use aiprovider_datacurso\form\plugin_settings_form;
+use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\suite_plugins;
 
 require('../../../../config.php');
@@ -32,7 +34,7 @@ $component = required_param('component', PARAM_COMPONENT);
 
 $context = context_system::instance();
 require_login();
-require_capability('aiprovider/datacurso:manageconfig', $context);
+plugin_settings::require_manage_capability();
 plugin_settings_form::require_suite_plugin($component);
 
 $pluginname = get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso');
@@ -55,8 +57,10 @@ if ($form->is_cancelled()) {
     redirect($returnurl);
 } else if ($data = $form->get_data()) {
     plugin_settings_form::save($component, $data);
+    // When the two limits contradict, stay on the page so the warning is seen; saving is never blocked.
+    $haswarning = plugin_settings_form::get_limit_warning($component) !== null;
     redirect(
-        $returnurl,
+        $haswarning ? $PAGE->url : $returnurl,
         get_string('pluginsettings_saved', 'aiprovider_datacurso', $pluginname),
         null,
         \core\output\notification::NOTIFY_SUCCESS
@@ -66,5 +70,18 @@ $form->set_data(plugin_settings_form::current_data($component));
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('pluginsettings_title', 'aiprovider_datacurso', $pluginname));
+if (!plugin_settings_form::has_limit_settings()) {
+    // The limits are kept in the enabled provider instance: without one only "Enabled" can be saved.
+    echo $OUTPUT->notification(
+        get_string('pluginsettings_noinstance', 'aiprovider_datacurso', (object) [
+            'url' => (new moodle_url('/admin/settings.php', ['section' => 'aiprovider']))->out(),
+        ]),
+        \core\output\notification::NOTIFY_WARNING
+    );
+}
+$warning = plugin_settings_form::get_limit_warning($component);
+if ($warning !== null) {
+    echo $OUTPUT->notification($warning, \core\output\notification::NOTIFY_WARNING);
+}
 $form->display();
 echo $OUTPUT->footer();

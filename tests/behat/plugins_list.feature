@@ -20,7 +20,7 @@ Feature: Datacurso plugins list tab
     And I should see "Jedomi"
     And I should see "Enabled"
     And "Disable Forum AI" "checkbox" should exist in the "Forum AI" "table_row"
-    And "Settings" "link" should not exist in the "Forum AI" "table_row"
+    And "Settings" "link" should exist in the "Forum AI" "table_row"
     And "Settings" "link" should exist in the "Jedomi" "table_row"
     And "Jedomi link" "link" should exist in the "Jedomi" "table_row"
     And I should not see "https://moodle.org/plugins/local_jedomi"

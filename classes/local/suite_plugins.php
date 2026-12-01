@@ -115,8 +115,8 @@ class suite_plugins {
     /**
      * Rows of the plugins tab: name, description, moodle.org link, installed, enabled and settings link.
      *
-     * The settings link is only offered for installed plugins that add their own fields to the settings
-     * page; a plugin with nothing beyond "Enabled" is switched from the tab itself.
+     * The settings link (limits and, where the plugin ships one, its own fields) is offered for every installed
+     * plugin; "Enabled" can also be switched from the tab itself.
      *
      * @return array<int, array{component: string, name: string, description: string, url: string, installed: bool,
      *     enabled: bool, hassettings: bool, settingsurl: string}>
