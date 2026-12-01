@@ -15,11 +15,13 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Settings of one Datacurso suite plugin: "Enabled" plus the fields of the plugin's extension.
+ * Settings of one Datacurso suite plugin: "Enabled", its credit limit and request limit, and the fields of the
+ * plugin's extension.
  *
- * On Moodle Workplace the "Enabled" field is kept per tenant: a tenant administrator edits the state of
- * their own tenant, and a site administrator edits the site default (tenantid=0) or any tenant. The fields
- * of the plugin's extension are kept per site, so they are only offered on the site default.
+ * On Moodle Workplace "Enabled" and both limits are kept per tenant: a tenant administrator edits their own tenant,
+ * and a site administrator edits the site default (tenantid=0), which every tenant without values of its own
+ * inherits, or any tenant. The fields of the plugin's extension are kept per site, so they are only offered on the
+ * site default.
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -68,8 +70,10 @@ if ($form->is_cancelled()) {
     redirect($returnurl);
 } else if ($data = $form->get_data()) {
     plugin_settings_form::save($component, $data, $tenantid);
+    // When the two limits contradict, stay on the page so the warning is seen; saving is never blocked.
+    $haswarning = plugin_settings_form::get_limit_warning($component, $tenantid) !== null;
     redirect(
-        $returnurl,
+        $haswarning ? $PAGE->url : $returnurl,
         get_string('pluginsettings_saved', 'aiprovider_datacurso', $pluginname),
         null,
         \core\output\notification::NOTIFY_SUCCESS
@@ -80,8 +84,11 @@ $form->set_data(plugin_settings_form::current_data($component, $tenantid));
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('pluginsettings_title', 'aiprovider_datacurso', $pluginname));
 if (tenant_resolver::is_tenancy_available()) {
-    $notice = $tenantid === tenant_resolver::NO_TENANT ? 'pluginscope_site_desc' : 'pluginscope_tenant_desc';
-    echo $OUTPUT->notification(get_string($notice, 'aiprovider_datacurso'), \core\output\notification::NOTIFY_INFO);
+    echo $OUTPUT->notification(plugin_settings::describe_scope($tenantid), \core\output\notification::NOTIFY_INFO);
+}
+$warning = plugin_settings_form::get_limit_warning($component, $tenantid);
+if ($warning !== null) {
+    echo $OUTPUT->notification($warning, \core\output\notification::NOTIFY_WARNING);
 }
 $form->display();
 echo $OUTPUT->footer();

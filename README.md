@@ -211,8 +211,12 @@ From the same configuration page of the **Datacurso AI Provider**, you can enabl
 
 ## Consumption limits and credits per action
 
-The tenant configuration page of the provider (`/ai/provider/datacurso/admin/settings_tenant.php`) lets an administrator
-limit, per service and per tenant, the credits a user can consume in a time window. Each service also declares how many credits each of its actions consumes; the provider sends that value to
+The settings page of each Datacurso plugin (Datacurso plugins list, **Settings** link; `/ai/provider/datacurso/admin/plugin_settings.php?component=<plugin>`)
+lets an administrator limit the credits a user can consume in a time window. As in release 1.10.0 of the Moodle 4.5 line the page has
+**Enabled**, the credit limit (enable, credits per window, window and credits per action) and, for Share Certificate AI, the request
+limit. On Workplace the page edits one scope, shown in a line at the top: a tenant, or the site default that every tenant without
+values of its own inherits (the scope selector of the plugins list chooses it). The tenant configuration page keeps the
+licence key and the tenant switch of the provider. Each service also declares how many credits each of its actions consumes; the provider sends that value to
 the token manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
 consumption of an action: the real charge is still calculated by the token manager.
 
@@ -229,6 +233,20 @@ route Jedomi calls, so Jedomi needs no extra parameter:
 Any other Jedomi route (such as `/jedomi/v1/files/extract`, which is not billed) uses the `default` value. A single
 value saved before version 1.9.0 (`{"default": N}`), site-wide or for a tenant, keeps applying to every Jedomi action
 until the form is saved again.
+
+When the credit limit and the request limit of a plugin contradict, the settings page shows a warning; saving is never blocked.
+
+### Request limit
+
+The credit limit is counted by the Datacurso service after the AI answers, so a user who sends many requests at the same
+time can exceed it. For Share Certificate AI (`local_socialcert`) the settings page of the plugin has a second,
+independent limit: the **request limit** (off by default; requests per window, 10 by default and at
+least 1, and a window in minutes, hours or days). Moodle counts it before each request is sent, under a lock, using the
+limit of the tenant of the user (a tenant that saved nothing inherits the site-wide value), so simultaneous requests of
+one user cannot exceed it. Every request counts, even one that later fails, and a refused request is not sent: it fails
+with the same "rate limit exceeded, try again on ..." error the service gives. The counters are kept in the table
+`aiprovider_datacurso_reqlimit` (declared, exported and deleted by the Privacy API) and never leave Moodle. Requests
+without a user (cli, cron) and the other services are not limited.
 
 ## Reports Datacurso AI Provider
 

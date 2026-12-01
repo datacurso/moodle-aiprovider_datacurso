@@ -116,9 +116,8 @@ class suite_plugins {
      * Rows of the plugins tab: name, description, moodle.org link, installed, enabled and settings link.
      *
      * The state is the one of the given scope: a tenant, or the site default (tenant_resolver::NO_TENANT).
-     * The settings link is only offered on the site default, for installed plugins that add their own fields
-     * to the settings page: those fields are kept per site, not per tenant. A plugin with nothing beyond
-     * "Enabled" is switched from the tab itself.
+     * The settings link (limits and, where the plugin ships one, its own fields) is offered for every installed
+     * plugin and opens the page for the same scope; "Enabled" can also be switched from the tab itself.
      *
      * @param int|null $tenantid Scope whose state is shown; null shows the tenant of the current user.
      * @return array<int, array{component: string, name: string, description: string, url: string, installed: bool,
@@ -126,13 +125,16 @@ class suite_plugins {
      */
     public static function get_overview(?int $tenantid = null): array {
         $tenantid = plugin_settings::resolve_tenant($tenantid);
-        $sitescope = $tenantid === tenant_resolver::NO_TENANT;
+        $urlparams = tenant_resolver::is_tenancy_available() ? ['tenantid' => $tenantid] : [];
         $rows = [];
         foreach (self::get_all() as $component => $plugin) {
             $installed = self::is_installed($component);
-            $hassettings = $sitescope && $installed && plugin_settings::has_settings($component);
+            $hassettings = $installed;
             $settingsurl = $hassettings
-                ? (new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => $component]))->out(false)
+                ? (new \moodle_url(
+                    '/ai/provider/datacurso/admin/plugin_settings.php',
+                    ['component' => $component] + $urlparams
+                ))->out(false)
                 : '';
             $rows[] = [
                 'component' => $component,
