@@ -247,6 +247,7 @@ $string['provider_enabled'] = 'Включён для этого арендато
 $string['provider_enabled_desc'] = 'Если флажок снят, ни один запрос пользователей этого арендатора не отправляется в сервисы ИИ Datacurso. Переключатель в разделе Администрирование > ИИ > Поставщики ИИ действует для всех арендаторов и имеет приоритет над этим.';
 $string['providerdisabled'] = 'Провайдер ИИ Datacurso отключён. Администратор должен включить его в разделе Администрирование > ИИ > Поставщики ИИ.';
 $string['providerdisabled_tenant'] = 'Провайдер ИИ Datacurso отключён для вашего арендатора. Администратор должен включить его в настройках ИИ Datacurso арендатора.';
+$string['providerlimits_heading'] = 'Лимиты собственных действий провайдера';
 $string['ratelimit_enable'] = 'Включить лимит';
 $string['ratelimit_enable_desc'] = 'Если включено, для этого плагина будет применяться лимит кредитов на пользователя.';
 $string['ratelimit_limit'] = 'Кредиты за окно';
@@ -258,6 +259,7 @@ $string['ratelimit_window_unit'] = 'Window unit';
 $string['ratelimit_window_value'] = 'Window value';
 $string['ratelimits_heading'] = 'Лимиты по плагинам';
 $string['ratelimits_heading_desc'] = 'Настройте лимиты на пользователя для каждого плагина, использующего провайдера Datacurso.';
+$string['ratelimits_moved_desc'] = 'Лимиты каждого плагина Datacurso настраиваются на его собственной странице настроек, из <a href="{$a->url}">списка плагинов</a>.';
 $string['read_context_course'] = 'Чтение контекста для создания курса с ИИ';
 $string['read_context_course_model'] = 'Загрузка академической модели для создания курса с ИИ';
 $string['read_jedomi_file'] = 'Обработать файл или изображение с помощью Jedomi';
