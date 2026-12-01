@@ -191,8 +191,13 @@ final class plugin_list_page_test extends \advanced_testcase {
         $this->assertTrue($tenant['local_forum_ai']['enabled']);
         $this->assertFalse($other['local_forum_ai']['enabled']);
 
-        // The settings link of an installed plugin opens the page for the scope shown.
+        // The settings link of an installed plugin opens the page for the scope shown. Without Workplace tenancy
+        // (plain Moodle, as in CI) there is a single scope and the link carries no tenant.
         $this->assertTrue($tenant['local_forum_ai']['hassettings']);
+        if (!\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+            $this->assertStringNotContainsString('tenantid=', $tenant['local_forum_ai']['settingsurl']);
+            return;
+        }
         $this->assertStringContainsString('tenantid=7', $tenant['local_forum_ai']['settingsurl']);
         $this->assertStringContainsString('tenantid=0', $site['local_forum_ai']['settingsurl']);
         $this->assertStringContainsString('tenantid=8', $other['local_forum_ai']['settingsurl']);
