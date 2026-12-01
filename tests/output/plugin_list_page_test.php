@@ -31,16 +31,16 @@ use aiprovider_datacurso\local\suite_plugins;
  */
 final class plugin_list_page_test extends \advanced_testcase {
     /**
-     * Each suite plugin is listed with its state; the settings link only when the plugin adds its own fields.
+     * Each suite plugin is listed with its state; the settings link for every installed plugin.
      *
      * S1: the table lists the suite plugins with Enabled and Settings columns.
      */
-    public function test_rows_show_state_and_settings_link_only_for_plugins_with_extra_settings(): void {
+    public function test_rows_show_state_and_settings_link_for_every_installed_plugin(): void {
         global $DB;
         $this->resetAfterTest();
 
         set_config('plugin_enabled_local_forum_ai', '0', 'aiprovider_datacurso');
-        // Forum AI is installed but ships no settings extension: state only, no settings link.
+        // Forum AI is installed but ships no settings extension: it still has its limits page.
         set_config('version', 2026010100, 'local_forum_ai');
         // Pretend one plugin is not installed, whatever the test site has.
         $DB->delete_records('config_plugins', ['plugin' => 'local_coursegen']);
@@ -58,16 +58,21 @@ final class plugin_list_page_test extends \advanced_testcase {
         $forumai = $rows['local_forum_ai'];
         $this->assertTrue($forumai['installed']);
         $this->assertFalse($forumai['enabled']);
-        $this->assertFalse($forumai['hassettings']);
-        $this->assertSame('', $forumai['settingsurl']);
+        $this->assertTrue($forumai['hassettings']);
+        $this->assertStringContainsString('plugin_settings.php', $forumai['settingsurl']);
+        $this->assertStringContainsString('component=local_forum_ai', $forumai['settingsurl']);
 
         foreach ($rows as $component => $row) {
             $this->assertSame(get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso'), $row['name']);
             $this->assertSame('https://moodle.org/plugins/' . $component, $row['url']);
             $this->assertSame($component !== 'local_forum_ai', $row['enabled']);
-            $this->assertSame($row['installed'] && plugin_settings::has_settings($component), $row['hassettings']);
+            $this->assertSame($row['installed'], $row['hassettings']);
             if ($row['hassettings']) {
-                $expected = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => $component]);
+                $params = ['component' => $component];
+                if (\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+                    $params['tenantid'] = plugin_settings::resolve_tenant();
+                }
+                $expected = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', $params);
                 $this->assertSame($expected->out(false), $row['settingsurl']);
             } else {
                 $this->assertSame('', $row['settingsurl']);
@@ -167,7 +172,7 @@ final class plugin_list_page_test extends \advanced_testcase {
     }
 
     /**
-     * The rows show the state of the scope asked for: a tenant value wins over the site default.
+     * The rows show the state of the scope asked for and link to the settings of that scope.
      *
      * Workplace: the plugins tab shows the state of one tenant, or the site default.
      */
@@ -186,11 +191,11 @@ final class plugin_list_page_test extends \advanced_testcase {
         $this->assertTrue($tenant['local_forum_ai']['enabled']);
         $this->assertFalse($other['local_forum_ai']['enabled']);
 
-        // The fields of a plugin extension are kept per site, so no settings link is offered on a tenant.
-        foreach ($tenant as $row) {
-            $this->assertFalse($row['hassettings']);
-            $this->assertSame('', $row['settingsurl']);
-        }
+        // The settings link of an installed plugin opens the page for the scope shown.
+        $this->assertTrue($tenant['local_forum_ai']['hassettings']);
+        $this->assertStringContainsString('tenantid=7', $tenant['local_forum_ai']['settingsurl']);
+        $this->assertStringContainsString('tenantid=0', $site['local_forum_ai']['settingsurl']);
+        $this->assertStringContainsString('tenantid=8', $other['local_forum_ai']['settingsurl']);
     }
 
     /**

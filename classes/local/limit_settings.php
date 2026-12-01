@@ -16,53 +16,161 @@
 
 namespace aiprovider_datacurso\local;
 
+use aiprovider_datacurso\provider;
+
 /**
- * Reads the per-service request limit kept in the tenant configuration (Moodle Workplace).
+ * Reads and writes the per-service limits kept by the provider, per tenant (Moodle Workplace).
  *
- * On Workplace the limits are not site plugin settings: each tenant keeps its own in the tenant configuration
- * table, edited in the tenant settings page, and a tenant that has saved nothing inherits the site-wide value
- * ({@see tenant_config::get()}). This class gives the rest of the plugin, and the consumer plugins, the same read API
- * as the Moodle 4.5 line, so {@see request_limiter} counts the same way; the only difference is the tenant.
+ * Two independent limits exist per service (the id of a suite plugin, or `aiprovider_datacurso` itself):
+ *  - The credit limit (`ratelimit_{service}_enable|limit|window|creditperaction`) is sent to the Datacurso service,
+ *    which counts the credits consumed once the AI answers.
+ *  - The request limit (`ratelimit_{service}_requests_enable|limit|window`) never leaves Moodle: it is counted by
+ *    {@see request_limiter} before each request is sent, for the tenant of the user.
  *
- * The request limit of a service is stored as `ratelimit_{service}_requests_enable`,
- * `ratelimit_{service}_requests_limit`, `ratelimit_{service}_requests_window_value` and
- * `ratelimit_{service}_requests_window_unit` (minutes, hours or days), flat like the credit limit fields. It never
- * leaves Moodle.
+ * Every read and write takes a scope. The site scope (tenant_resolver::NO_TENANT) keeps the config names and encodings
+ * of the Moodle 4.5 line (windows as JSON `{"value": int, "unit": "minutes|hours|days"}`), and every tenant that has
+ * saved nothing inherits it ({@see tenant_config::get()}). A tenant keeps its own values in the tenant configuration
+ * table, flat (`..._window_value` and `..._window_unit` apart), which is what the limiters read.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class limit_settings {
-    /** @var string[] Allowed window units of the request limit. */
+    /** @var string[] Allowed window units. */
     public const UNITS = ['minutes', 'hours', 'days'];
 
     /** @var int Request limit prefilled for a service. */
     public const DEFAULT_REQUEST_LIMIT = 10;
 
+    /** @var string Component that owns the settings. */
+    private const PLUGIN = 'aiprovider_datacurso';
+
     /**
-     * Request limit of a service for a tenant.
+     * Credit limit of a service as the settings form shows it.
+     *
+     * Catalog defaults are merged with the stored JSON map. For Jedomi, a stored 'default' (saved while it had a
+     * single action) prefills every action before the catalog, as the provider does.
      *
      * @param string $serviceid Service id.
-     * @param int|null $tenantid Tenant to read; null reads the tenant of the current user.
+     * @param int|null $tenantid Scope to read; null reads the tenant of the current user.
+     * @return array{enable: int, limit: int, windowvalue: int, windowunit: string, credit: array<string, int>}
+     */
+    public static function get_credit_settings(string $serviceid, ?int $tenantid = null): array {
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
+
+        $storedlimit = self::read($tenantid, "ratelimit_{$serviceid}_limit");
+        $limit = ($storedlimit === null || $storedlimit === '')
+            ? provider::get_default_window_limit($serviceid)
+            : (int) $storedlimit;
+
+        $stored = self::read($tenantid, "ratelimit_{$serviceid}_creditperaction");
+        if (is_string($stored)) {
+            $stored = json_decode($stored, true);
+        }
+        $stored = (is_object($stored) || is_array($stored)) ? (array) $stored : [];
+        $legacy = $serviceid === 'local_jedomi' ? ($stored['default'] ?? null) : null;
+        $credit = [];
+        foreach (provider::get_actions_for_service($serviceid) as $action) {
+            $credit[$action['key']] = (int) ($stored[$action['key']] ?? $legacy ?? $action['default']);
+        }
+
+        [$windowvalue, $windowunit] = self::read_window($tenantid, "ratelimit_{$serviceid}_window");
+
+        return [
+            'enable' => (int) self::read($tenantid, "ratelimit_{$serviceid}_enable") === 1 ? 1 : 0,
+            'limit' => $limit,
+            'windowvalue' => $windowvalue,
+            'windowunit' => $windowunit,
+            'credit' => $credit,
+        ];
+    }
+
+    /**
+     * Store the credit limit of a service.
+     *
+     * No capability check: the caller decides who may change the configuration.
+     *
+     * @param string $serviceid Service id.
+     * @param bool $enable Whether the limit is on.
+     * @param int $limit Credits per window, 0 for unlimited.
+     * @param int $windowvalue Window length.
+     * @param string $windowunit Window unit, one of UNITS.
+     * @param array $credit Credits per action (key => credits); keys that are not actions of the service are dropped.
+     * @param int|null $tenantid Scope to write; null writes the tenant of the current user.
+     * @return void
+     */
+    public static function save_credit_settings(
+        string $serviceid,
+        bool $enable,
+        int $limit,
+        int $windowvalue,
+        string $windowunit,
+        array $credit,
+        ?int $tenantid = null
+    ): void {
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
+        $map = [];
+        foreach (array_column(provider::get_actions_for_service($serviceid), 'key') as $key) {
+            if (isset($credit[$key])) {
+                $map[$key] = max(0, (int) $credit[$key]);
+            }
+        }
+
+        self::store($tenantid, "ratelimit_{$serviceid}_enable", $enable ? 1 : 0);
+        self::store($tenantid, "ratelimit_{$serviceid}_limit", max(0, $limit));
+        self::store($tenantid, "ratelimit_{$serviceid}_creditperaction", json_encode($map));
+        self::store_window($tenantid, "ratelimit_{$serviceid}_window", $windowvalue, $windowunit);
+    }
+
+    /**
+     * Request limit of a service as the settings form shows it.
+     *
+     * @param string $serviceid Service id.
+     * @param int|null $tenantid Scope to read; null reads the tenant of the current user.
      * @return array{enable: int, limit: int, windowvalue: int, windowunit: string}
      */
     public static function get_request_settings(string $serviceid, ?int $tenantid = null): array {
-        $tenantid ??= tenant_resolver::get_tenant_id();
-        $get = static fn(string $name, mixed $default = null): mixed =>
-            tenant_config::get('aiprovider_datacurso', $tenantid, "ratelimit_{$serviceid}_requests_{$name}", $default);
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
 
-        $stored = $get('limit');
-        $limit = ($stored === null || $stored === '') ? self::DEFAULT_REQUEST_LIMIT : max(1, (int) $stored);
-        $windowvalue = (int) $get('window_value', 1);
-        $windowunit = (string) $get('window_unit', 'hours');
+        $storedlimit = self::read($tenantid, "ratelimit_{$serviceid}_requests_limit");
+        $limit = ($storedlimit === null || $storedlimit === '') ? self::DEFAULT_REQUEST_LIMIT : max(1, (int) $storedlimit);
+
+        [$windowvalue, $windowunit] = self::read_window($tenantid, "ratelimit_{$serviceid}_requests_window");
 
         return [
-            'enable' => (int) $get('enable', 0) === 1 ? 1 : 0,
+            'enable' => (int) self::read($tenantid, "ratelimit_{$serviceid}_requests_enable") === 1 ? 1 : 0,
             'limit' => $limit,
-            'windowvalue' => $windowvalue > 0 ? $windowvalue : 1,
-            'windowunit' => in_array($windowunit, self::UNITS, true) ? $windowunit : 'hours',
+            'windowvalue' => $windowvalue,
+            'windowunit' => $windowunit,
         ];
+    }
+
+    /**
+     * Store the request limit of a service.
+     *
+     * No capability check: the caller decides who may change the configuration.
+     *
+     * @param string $serviceid Service id.
+     * @param bool $enable Whether the limit is on.
+     * @param int $limit Requests per window, at least 1.
+     * @param int $windowvalue Window length, at least 1.
+     * @param string $windowunit Window unit, one of UNITS.
+     * @param int|null $tenantid Scope to write; null writes the tenant of the current user.
+     * @return void
+     */
+    public static function save_request_settings(
+        string $serviceid,
+        bool $enable,
+        int $limit,
+        int $windowvalue,
+        string $windowunit,
+        ?int $tenantid = null
+    ): void {
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
+        self::store($tenantid, "ratelimit_{$serviceid}_requests_enable", $enable ? 1 : 0);
+        self::store($tenantid, "ratelimit_{$serviceid}_requests_limit", max(1, $limit));
+        self::store_window($tenantid, "ratelimit_{$serviceid}_requests_window", $windowvalue, $windowunit);
     }
 
     /**
@@ -79,5 +187,110 @@ class limit_settings {
             'days' => DAYSECS,
             default => HOURSECS,
         };
+    }
+
+    /**
+     * Encode a window as the JSON the site settings store, normalising an invalid length or unit.
+     *
+     * @param int $value Window length.
+     * @param string $unit Window unit.
+     * @return string
+     */
+    public static function encode_window(int $value, string $unit): string {
+        return json_encode([
+            'value' => $value > 0 ? $value : 1,
+            'unit' => in_array($unit, self::UNITS, true) ? $unit : 'hours',
+        ]);
+    }
+
+    /**
+     * Value of a setting for a scope: the tenant value, else the site-wide one, else null.
+     *
+     * @param int $tenantid Scope.
+     * @param string $name Config name.
+     * @return mixed
+     */
+    private static function read(int $tenantid, string $name): mixed {
+        return tenant_config::get(self::PLUGIN, $tenantid, $name);
+    }
+
+    /**
+     * Read a window of a scope.
+     *
+     * The window saved apart (`{name}_value` and `{name}_unit`, what a tenant keeps and the former tenant form wrote)
+     * wins over the site-wide JSON one (`{name}`).
+     *
+     * @param int $tenantid Scope.
+     * @param string $name Config name of the JSON window.
+     * @return array{0: int, 1: string} Window length and unit; one hour when nothing valid is stored.
+     */
+    private static function read_window(int $tenantid, string $name): array {
+        $value = self::read($tenantid, "{$name}_value");
+        $unit = self::read($tenantid, "{$name}_unit");
+        if ($value === null || $unit === null) {
+            $window = self::read($tenantid, $name);
+            if (is_string($window)) {
+                $window = json_decode($window);
+            }
+            $window = is_object($window) ? (array) $window : [];
+            $value = $window['value'] ?? null;
+            $unit = $window['unit'] ?? null;
+        }
+        $value = (int) $value > 0 ? (int) $value : 1;
+        $unit = in_array($unit, self::UNITS, true) ? $unit : 'hours';
+        return [$value, $unit];
+    }
+
+    /**
+     * Store a window for a scope: JSON for the site, value and unit apart for a tenant.
+     *
+     * @param int $tenantid Scope.
+     * @param string $name Config name of the JSON window.
+     * @param int $value Window length.
+     * @param string $unit Window unit.
+     * @return void
+     */
+    private static function store_window(int $tenantid, string $name, int $value, string $unit): void {
+        $window = json_decode(self::encode_window($value, $unit), true);
+        if ($tenantid === tenant_resolver::NO_TENANT) {
+            self::store($tenantid, $name, self::encode_window($value, $unit));
+            // A window kept apart (value and unit) would win over the JSON one, so it goes.
+            tenant_config::delete_names(self::PLUGIN, ["{$name}_value", "{$name}_unit"], tenant_resolver::NO_TENANT);
+            unset_config("{$name}_value", self::PLUGIN);
+            unset_config("{$name}_unit", self::PLUGIN);
+            return;
+        }
+        self::store($tenantid, "{$name}_value", $window['value']);
+        self::store($tenantid, "{$name}_unit", $window['unit']);
+    }
+
+    /**
+     * Store a setting for a scope, writing a config_log row only when the value actually changes.
+     *
+     * Saving a form re-submits every field, so logging unconditionally would fill the audit trail with rows that
+     * record no change. The site scope writes the plugin setting and drops the row the no-tenant scope kept in the
+     * tenant table (written by the former tenant form), which would otherwise shadow it; a tenant change names the
+     * tenant in the log.
+     *
+     * @param int $tenantid Scope.
+     * @param string $name Setting name.
+     * @param mixed $value New value (stored as a string, as set_config does).
+     * @return void
+     */
+    private static function store(int $tenantid, string $name, mixed $value): void {
+        if ($tenantid === tenant_resolver::NO_TENANT) {
+            $previous = get_config(self::PLUGIN, $name);
+            $changed = $previous === false || (string) $previous !== (string) $value;
+            set_config($name, $value, self::PLUGIN, $changed);
+            tenant_config::delete_names(self::PLUGIN, [$name], tenant_resolver::NO_TENANT);
+            return;
+        }
+
+        $previous = tenant_config::get_stored(self::PLUGIN, $tenantid, $name);
+        if ($previous === (string) $value) {
+            return;
+        }
+        tenant_config::set(self::PLUGIN, $tenantid, $name, $value);
+        add_to_config_log(plugin_settings::tenant_log_name($name, $tenantid), $previous, (string) $value, self::PLUGIN);
     }
 }

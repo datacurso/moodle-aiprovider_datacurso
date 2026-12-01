@@ -21,7 +21,8 @@
  * Datacurso AI Provider plugin. It renders tabs for:
  * - AI consumption history
  * - General usage report
- * - Installed plugins list
+ * - Installed plugins list (each plugin links to its own settings page)
+ * - Datacurso AI settings (a pointer to the provider settings page, no form)
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -38,14 +39,21 @@ require_capability('aiprovider/datacurso:viewreports', $context);
 
 // Get the current tab parameter. Consumption history is the default landing tab.
 $tab = optional_param('tab', 'consumption', PARAM_ALPHAEXT);
+// An unknown tab shows the consumption history.
+if (!in_array($tab, ['consumption', 'generalreport', 'pluginslist', 'config'], true)) {
+    $tab = 'consumption';
+}
 
-// Set up page context and layout. The tab is part of the page URL so that the configuration
-// form posts back to its own tab and the post-save redirect returns to it; without it the
-// submission would fall back to the default tab and the save branch would never run.
+// Set up page context and layout.
 $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => $tab]));
 $PAGE->set_pagelayout('report');
 $PAGE->set_title(get_string('reportspagetitle', 'aiprovider_datacurso'));
+
+// Viewing the reports is not enough to open the settings tab: it needs the write capability (AIP-SEC-003).
+if ($tab === 'config') {
+    \aiprovider_datacurso\local\plugin_settings::require_manage_capability();
+}
 
 // Define tabs for navigation.
 $tabs = [];
@@ -70,8 +78,8 @@ $tabs[] = new tabobject(
 // AIP-SEC-003: only users who may change the configuration get its tab.
 if (\aiprovider_datacurso\form\settings_tenant_form::can_manage()) {
     $tabs[] = new tabobject(
-        'configprovider',
-        new moodle_url('/ai/provider/datacurso/admin/settings_tenant.php'),
+        'config',
+        new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'config']),
         get_string('link_provider_config', 'aiprovider_datacurso')
     );
 }
@@ -88,6 +96,12 @@ echo $OUTPUT->tabtree($tabs, $tab);
 
 // Load tab content.
 switch ($tab) {
+    case 'config':
+        // No form: points to the settings page of the provider, which opens in a new browser tab.
+        echo $OUTPUT->heading(get_string('link_provider_config', 'aiprovider_datacurso'));
+        echo $OUTPUT->render(new \aiprovider_datacurso\output\config_page());
+        break;
+
     case 'consumption':
         // Sync the local mirror from the external API, then render the Report Builder system report.
         \aiprovider_datacurso\local\sync\consumption_sync::sync();
