@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\external;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\suite_plugins;
 use core_external\external_api;
 use core_external\external_function_parameters;
@@ -29,6 +30,11 @@ use core_external\external_value;
  * Mirrors core_ai\external\set_action: it requires the manage capability at system context, changes the
  * state through plugin_settings::set_enabled() and queues the same "{plugin} enabled/disabled" notification
  * the core AI tables show. Only installed suite plugins have a switch, so anything else is refused.
+ *
+ * The provider itself (`aiprovider_datacurso`) also has a switch, first in the list. It changes the real state of the
+ * AI provider through the core API (`\core\plugininfo\aiprovider::enable_plugin()`, as the Moodle AI providers page
+ * and core_admin_set_plugin_state do) and, like that page, also needs `moodle/site:config`; it is never stored as a
+ * suite plugin state.
  *
  * @package    aiprovider_datacurso
  * @category   external
@@ -43,18 +49,19 @@ class set_plugin_enabled extends external_api {
      */
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
-            'component' => new external_value(PARAM_COMPONENT, 'Frankenstyle component name of the suite plugin'),
+            'component' => new external_value(PARAM_COMPONENT, 'Frankenstyle component name of the suite plugin or the provider'),
             'enabled' => new external_value(PARAM_BOOL, 'New state of the plugin'),
         ]);
     }
 
     /**
-     * Enable or disable an installed suite plugin.
+     * Enable or disable an installed suite plugin, or the provider itself.
      *
-     * @param string $component Frankenstyle component name of the suite plugin.
+     * @param string $component Frankenstyle component name of the suite plugin or the provider.
      * @param bool $enabled New state of the plugin.
      * @return array{enabled: bool} The saved state.
-     * @throws \required_capability_exception When the user cannot change the provider configuration.
+     * @throws \required_capability_exception When the user cannot change the provider configuration, or, for the
+     *     provider itself, lacks moodle/site:config.
      * @throws \moodle_exception When the component is not a suite plugin or is not installed.
      */
     public static function execute(string $component, bool $enabled): array {
@@ -69,6 +76,10 @@ class set_plugin_enabled extends external_api {
         $context = \context_system::instance();
         self::validate_context($context);
         require_capability('aiprovider/datacurso:manageconfig', $context);
+
+        if (provider_settings::is_provider($component)) {
+            return self::set_provider_enabled($enabled);
+        }
 
         $plugin = suite_plugins::get($component);
         if ($plugin === null) {
@@ -87,6 +98,23 @@ class set_plugin_enabled extends external_api {
         );
 
         return ['enabled' => plugin_settings::is_enabled($component)];
+    }
+
+    /**
+     * Enable or disable the provider itself through the core API, queuing the notification core queues.
+     *
+     * @param bool $enabled New state of the provider.
+     * @return array{enabled: bool} The saved state.
+     * @throws \required_capability_exception Without moodle/site:config.
+     */
+    private static function set_provider_enabled(bool $enabled): array {
+        if (provider_settings::set_enabled($enabled)) {
+            \core\notification::add(
+                get_string($enabled ? 'plugin_enabled' : 'plugin_disabled', 'core_admin', provider_settings::get_name()),
+                \core\notification::SUCCESS
+            );
+        }
+        return ['enabled' => provider_settings::is_enabled()];
     }
 
     /**

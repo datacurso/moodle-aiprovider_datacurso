@@ -29,7 +29,10 @@ namespace aiprovider_datacurso\local;
  */
 interface plugin_settings_extension {
     /**
-     * Add the plugin fields to the settings form, after the "Enabled" field.
+     * Add the plugin fields to the settings form.
+     *
+     * The provider adds them after the limit sections, under a section header of their own ("<plugin> settings")
+     * that it opens before calling this method, so the extension does not need to add a header.
      *
      * @param \MoodleQuickForm $mform Form to add the fields to.
      * @return void

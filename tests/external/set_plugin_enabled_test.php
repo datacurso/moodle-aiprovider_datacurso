@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\external;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 
 /**
  * Tests for the web service behind the "Enabled" switch of the plugins tab.
@@ -129,5 +130,68 @@ final class set_plugin_enabled_test extends \advanced_testcase {
             $this->assertSame('pluginnotinstalled', $e->errorcode);
         }
         $this->assertTrue(plugin_settings::is_enabled('local_coursegen'));
+    }
+
+    /**
+     * The provider is disabled on a fresh site, like any other AI provider, and nothing of this plugin enables it.
+     */
+    public function test_the_provider_is_disabled_on_a_fresh_site(): void {
+        $this->resetAfterTest();
+
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+        $this->assertFalse(provider_settings::is_enabled());
+        $this->assertArrayNotHasKey('datacurso', \core\plugininfo\aiprovider::get_enabled_plugins());
+    }
+
+    /**
+     * The switch of the provider changes its real state through the core API, the one of the AI providers page.
+     */
+    public function test_execute_toggles_the_provider_through_core(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, true);
+        $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
+
+        $this->assertTrue($result['enabled']);
+        $this->assertTrue(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+        $this->assertArrayHasKey('datacurso', \core\plugininfo\aiprovider::get_enabled_plugins());
+        // Core logs the change; the provider is never stored as a suite plugin.
+        $this->assertTrue($DB->record_exists('config_log', ['plugin' => 'aiprovider_datacurso', 'name' => 'enabled']));
+        $this->assertFalse(get_config('aiprovider_datacurso', 'plugin_enabled_aiprovider_datacurso'));
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, false);
+        $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
+
+        $this->assertFalse($result['enabled']);
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+
+        $name = get_string('pluginname', 'aiprovider_datacurso');
+        $notifications = \core\notification::fetch();
+        $this->assertCount(2, $notifications);
+        $this->assertStringContainsString(get_string('plugin_enabled', 'core_admin', $name), $notifications[0]->get_message());
+        $this->assertStringContainsString(get_string('plugin_disabled', 'core_admin', $name), $notifications[1]->get_message());
+    }
+
+    /**
+     * Switching the provider also needs moodle/site:config, as on the core AI providers page.
+     */
+    public function test_execute_provider_requires_site_config(): void {
+        $this->resetAfterTest();
+
+        $user = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:manageconfig', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $user->id, \context_system::instance());
+        $this->setUser($user);
+
+        try {
+            set_plugin_enabled::execute(provider_settings::COMPONENT, true);
+            $this->fail('The provider must not be switched without moodle/site:config.');
+        } catch (\required_capability_exception $e) {
+            $this->assertStringContainsString(get_capability_string('moodle/site:config'), $e->getMessage());
+        }
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
     }
 }

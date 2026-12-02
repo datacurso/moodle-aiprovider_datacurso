@@ -1,3 +1,21 @@
+## [1.11.0] - 2026-12-01
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
+
+### Added
+- **The provider is the first row of the plugins list**
+  The plugins tab (`admin/report_sections.php?tab=pluginslist`) now starts with the Datacurso AI Provider itself, always shown as installed. Its switch shows and changes the real state of the provider, the one of `Site administration > General > AI > AI providers`: the existing `aiprovider_datacurso_set_plugin_enabled` web service accepts the component `aiprovider_datacurso` and, for it alone, also requires `moodle/site:config` and goes through the core API (`\core\plugininfo\aiprovider::enable_plugin()`, which writes the config log and resets the plugin caches); the provider is never stored as a suite plugin state and is not added to `suite_plugins`. Its settings link opens `admin/plugin_settings.php?component=aiprovider_datacurso`. New class `\aiprovider_datacurso\local\provider_settings` and `plugin_list_page::create()`; new string `plugindesc_provider` in all the plugin's languages. Backed by `plugin_list_page_test` and `set_plugin_enabled_test`
+- **Settings page of the provider in the plugins list**
+  `admin/plugin_settings.php?component=aiprovider_datacurso` shows only the credit limit of the provider's own text and image actions, with the same config names and validation as before; it has no license key, no "Enabled" field, no request limit and no extension. The license key is set only on the main settings page (`Site administration > General > AI > AI providers > Datacurso`); a license key submitted to the plugins list page is ignored. The page title and breadcrumb use the provider name. Backed by `plugin_settings_form_test`
+
+### Changed
+- **The provider settings page only holds the license key**
+  `Site administration > General > AI > AI providers > Datacurso` keeps the license key (and the actions table core adds). The link to the plugins list and the credit limit of the provider's own actions were removed from it; the limit keeps its config names (`ratelimit_aiprovider_datacurso_*`), so no data migration is needed. The unused classes `admin_setting_ratelimit_window`, `admin_setting_credit_per_action` and `admin_setting_duration_unit` and the strings `ratelimits_heading`, `ratelimits_moved_desc` and `providerlimits_heading` were removed. Backed by `settings_test`
+
+### Fixed
+- **Plugin specific fields have their own section**
+  On the settings page of a plugin, the fields of its settings extension (for example those of Jedomi) were shown inside the credit limit section. They now have their own expanded section, "<plugin> settings", after the limits. New string `pluginsettings_extension_heading` in all the plugin's languages. Backed by `plugin_settings_form_test::test_extension_fields_live_under_their_own_header`
+
 ## [1.10.0] - 2026-11-30
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

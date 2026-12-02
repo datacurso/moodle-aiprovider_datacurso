@@ -60,8 +60,21 @@ Feature: Configure the credit limit and the request limit of a plugin
     Then "creditlimit_limit" "field" should not be visible
     And "requestlimit_limit" "field" should not be visible
 
-  Scenario: The license key and the limits of the provider's own actions are on the provider settings page
+  Scenario: The provider settings page only holds the license key
     When I visit "/admin/settings.php?section=aiprovider_datacurso"
     Then I should see "License key"
-    And I should see "Credit limit"
+    And I should not see "Credit limit"
     And I should not see "Request limit"
+
+  Scenario: The credit limit of the provider's own actions is set on its settings page of the plugins list
+    Given I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    When I set the field "creditlimit_enable" to "1"
+    And I set the field "creditlimit_limit" to "45"
+    And I set the field "creditperaction[text]" to "3"
+    And I set the field "creditperaction[image]" to "40"
+    And I press "Save changes"
+    Then I should see "have been saved"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    Then the field "creditlimit_limit" matches value "45"
+    And the field "creditperaction[text]" matches value "3"
+    And the field "creditperaction[image]" matches value "40"
