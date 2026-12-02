@@ -135,6 +135,8 @@ final class error_response_test extends \advanced_testcase {
             'rate limit' => [403, ['detail' => 'rate_limit_exceeded', 'reset_at' => 1893456000]],
             'credits exhausted' => [403, ['detail' => 'tokens_not_sufficient']],
             'license not allowed' => [403, ['detail' => 'license_not_allowed']],
+            'site not allowed' => [403, ['detail' => 'site_not_allowed']],
+            'subscription inactive' => [403, ['detail' => 'subscription_inactive']],
             'server error' => [500, ['detail' => 'boom']],
         ];
         $cases = [];
@@ -167,6 +169,8 @@ final class error_response_test extends \advanced_testcase {
             ),
             'tokens_not_sufficient' => get_string('notenoughtokens', 'aiprovider_datacurso'),
             'license_not_allowed' => get_string('license_not_allowed', 'aiprovider_datacurso'),
+            'site_not_allowed' => get_string('site_not_allowed', 'aiprovider_datacurso'),
+            'subscription_inactive' => get_string('subscription_inactive', 'aiprovider_datacurso'),
             'boom' => get_string('httperror', 'aiprovider_datacurso', 500),
         ];
         $this->assert_error_response($response, $status, $messages[$body['detail']]);

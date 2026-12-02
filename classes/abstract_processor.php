@@ -220,6 +220,12 @@ abstract class abstract_processor extends process_base {
             } else if ($decoded->detail === 'license_not_allowed') {
                 $actionable = get_string('license_not_allowed', 'aiprovider_datacurso');
                 $this->apierrorcode = 'license_not_allowed';
+            } else if ($decoded->detail === 'site_not_allowed') {
+                $actionable = get_string('site_not_allowed', 'aiprovider_datacurso');
+                $this->apierrorcode = 'site_not_allowed';
+            } else if ($decoded->detail === 'subscription_inactive') {
+                $actionable = get_string('subscription_inactive', 'aiprovider_datacurso');
+                $this->apierrorcode = 'subscription_inactive';
             }
             if ($actionable !== null) {
                 return $this->error_response(403, $actionable);
