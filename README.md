@@ -88,6 +88,45 @@ These Moodle security settings directly affect the Datacurso AI Provider and, th
 
 ![cURL settings](./_docs/images/aiprovider_datacurso_curl_settings.png)
 
+## Development settings
+
+For development or staging only, a separate page points the DataCurso AI services client (`ai_services_api`) to another
+server, such as a local one, without changing the code. Leave both fields empty in production.
+
+The page is deliberately not linked from the site administration, the navigation or any menu, so customers do not find
+it by accident. Open it by typing its URL, `/ai/provider/datacurso/admin/devsettings.php` (for example
+`https://your-site/ai/provider/datacurso/admin/devsettings.php`). Only site administrators can use it; managers or other
+roles with `moodle/site:config` are refused. Below each field the page shows the URL currently in use for that region
+(the development URL, or the production URL when the field is empty). Every change is recorded in the config changes
+report (config log).
+
+These are site-wide settings (plugin config), not settings of the provider instance: they apply to every
+`ai_services_api` client of the site, whichever provider instance holds the license key.
+
+| Setting | Config name | Used for |
+| --- | --- | --- |
+| Services URL (development) | `aiprovider_datacurso/devservicesurl` | Sites whose licence belongs to the standard region |
+| Services URL, Europe (development) | `aiprovider_datacurso/devservicesurleu` | Sites whose licence belongs to the European region |
+
+Each field accepts an absolute `http://` or `https://` URL, or nothing (an empty field removes the setting). The client picks its base URL in this order:
+
+1. The URL passed to the `ai_services_api` constructor, when a caller passes one.
+2. The development URL of the site's region, when it is set.
+3. The production URL of the site's region.
+
+The European region never falls back to the standard development URL: a site with a European licence keeps using the
+European production URL until "Services URL, Europe (development)" is set, so its data does not leave the European
+deployment by accident. Set both fields when a single local server answers for both regions.
+
+The transport rules still apply to the development URL: a plain `http://` URL is refused before any connection unless
+`$CFG->aiprovider_datacurso_allow_insecure_transport = true;` is in `config.php` (see "Transport security"). The
+settings can also be set from the command line, for example:
+
+```bash
+php admin/cli/cfg.php --component=aiprovider_datacurso --name=devservicesurl --set=http://localhost:8002
+php admin/cli/cfg.php --component=aiprovider_datacurso --name=devservicesurleu --set=http://localhost:8002
+```
+
 ## Getting license keys
 
 1. Sign in or create an account on the [shop DataCurso](https://shop.datacurso.com)
@@ -160,13 +199,58 @@ To view the reports, go to `Site administration > Reports > General report Datac
 
 ## Rate limits and credits per action
 
-Window limits and the estimated credits per action are configured directly on the provider
-instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`),
-next to the license key: one section per service, with an enable/limit/time-window group plus a
-credits field for each action the service can trigger. There is no separate configuration page,
-no per-user token limits, and no per-service user allowlist: access control is handled entirely
-by Moodle permissions, and consumption limits are enforced centrally by the Datacurso service
-against the values sent from this form.
+The limits of each Datacurso plugin are edited on its own settings page: open
+`Site administration > Reports > General report Datacurso AI`, go to the **plugins list** tab and use the **Settings**
+link of the plugin (`/ai/provider/datacurso/admin/plugin_settings.php?component=<plugin>`). The page has the
+**Enabled** switch, the **credit limit** (enable, credits per window, window and estimated credits per action) and, only
+for Share Certificate AI, the **request limit**. The values are validated on the server and kept in the configuration of
+the enabled Datacurso provider instance, so the limiter and the consumer plugins read them from there; the provider
+instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`) keeps the license key and
+the limit of the provider's own text and image actions, and points to the plugins list. The **Configuration** tab of the
+report has no form: it shows whether the provider is enabled and opens the provider instance in a new browser tab.
+There are no per-user token limits and no per-service user allowlist: access control is handled entirely by Moodle
+permissions, and consumption limits are enforced centrally by the Datacurso service against the values saved there.
+Without an enabled provider instance the limits cannot be saved (the page says so and only "Enabled" can be saved).
+
+The first row of the **plugins list** tab is the **Datacurso AI Provider** itself. Its switch enables or disables the
+provider instance, the same state as `Site administration > General > AI > AI Providers` (it also needs
+`moodle/site:config`; disabling it disables every enabled Datacurso instance), and its **Settings** link opens the
+provider instance form, with the license key and the limit of the provider's own text and image actions, which returns
+to the plugins list. While the site has no Datacurso instance the row has no switch and the link leads to the AI
+providers page, where the instance is created.
+
+On the settings page of a plugin, the fields the plugin adds itself (for example the AI service of Jedomi) are in a
+section of their own, "<plugin> settings", after the limits.
+
+Each service declares how many credits each of its actions consumes; the provider sends that value to the token manager
+(`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the consumption of
+an action: the real charge is still calculated by the token manager.
+
+Jedomi (`local_jedomi`) has one value per action, 2 credits each by default, stored in the provider instance as
+`ratelimit_local_jedomi_credit_{key}`. The provider tells the action from the route Jedomi calls, so Jedomi needs no
+extra parameter:
+
+| Action | Key | Route |
+| --- | --- | --- |
+| Generate Jedomi chat message | `chat` | `/jedomi/v1/chat/completions` |
+| Generate Jedomi voice answer | `speech` | `/jedomi/v1/audio/speech` |
+| Transcribe Jedomi audio | `transcription` | `/jedomi/v1/audio/transcriptions` |
+| Process a file or image with Jedomi | `file_read` | `/jedomi/v1/files/read` |
+
+Any other Jedomi route (such as `/jedomi/v1/files/extract`, which is not billed) uses the `default` value. A single
+value saved before version 2.3.0 (`ratelimit_local_jedomi_credit_default`) keeps applying to every Jedomi action, and
+prefills every Jedomi action of its settings page, until the page is saved again.
+
+### Request limit
+
+The credit limit is counted by the Datacurso service after the AI answers, so a user who sends many requests at the same
+time can exceed it. For Share Certificate AI (`local_socialcert`) its settings page has a second, independent
+limit below the credit limit: the **request limit** (off by default; requests per window, 10 by default and at least 1, and
+a window in minutes, hours or days). Moodle counts it before each request is sent, under a lock, so simultaneous
+requests of one user cannot exceed it. Every request counts, even one that later fails, and a refused request is not
+sent: it fails with the same "rate limit exceeded, try again on ..." error the service gives. The counters are kept in
+the table `aiprovider_datacurso_reqlimit` (declared, exported and deleted by the Privacy API) and never leave Moodle.
+Requests without a user (cli, cron) and the other services are not limited.
 
 ## Actions
 

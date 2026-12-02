@@ -21,7 +21,8 @@
  * Datacurso AI Provider plugin. It renders tabs for:
  * - AI consumption history
  * - General usage report
- * - Installed plugins list
+ * - Installed plugins list (each plugin links to its own settings page)
+ * - Configuration (where the provider instance, with the license key, is configured)
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -36,14 +37,23 @@ $context = context_system::instance();
 require_login();
 require_capability('aiprovider/datacurso:viewreports', $context);
 
+// Get the current tab parameter. Consumption history is the default landing tab.
+$tab = optional_param('tab', 'consumption', PARAM_ALPHAEXT);
+// An unknown tab shows the consumption history.
+if (!in_array($tab, ['consumption', 'generalreport', 'pluginslist', 'config'], true)) {
+    $tab = 'consumption';
+}
+
 // Set up page context and layout.
 $PAGE->set_context($context);
-$PAGE->set_url(new moodle_url('/ai/provider/datacurso/admin/report_sections.php'));
+$PAGE->set_url(new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => $tab]));
 $PAGE->set_pagelayout('report');
 $PAGE->set_title(get_string('reportspagetitle', 'aiprovider_datacurso'));
 
-// Get the current tab parameter. Consumption history is the default landing tab.
-$tab = optional_param('tab', 'consumption', PARAM_ALPHAEXT);
+// Viewing the reports is not enough to open the configuration tab: it needs the write capability.
+if ($tab === 'config') {
+    \aiprovider_datacurso\local\plugin_settings::require_manage_capability();
+}
 
 // Define tabs for navigation.
 $tabs = [];
@@ -65,23 +75,11 @@ $tabs[] = new tabobject(
     get_string('link_listplugings', 'aiprovider_datacurso')
 );
 
-global $DB;
-
-$manager = new \core_ai\manager($DB);
-$instances = $manager->get_provider_instances();
-$idprovider = null;
-foreach ($instances as $instance) {
-    if ($instance->get_name() === 'aiprovider_datacurso') {
-        $idprovider = $instance->id;
-        break;
-    }
-}
-
-if ($idprovider) {
+if (\aiprovider_datacurso\local\plugin_settings::can_manage()) {
     $tabs[] = new tabobject(
-        'configprovider',
-        new moodle_url('/ai/configure.php', ['id' => $idprovider]),
-        get_string('link_provider_config', 'aiprovider_datacurso')
+        'config',
+        new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'config']),
+        get_string('link_config', 'aiprovider_datacurso')
     );
 }
 
@@ -97,6 +95,13 @@ echo $OUTPUT->tabtree($tabs, $tab);
 
 // Load tab content.
 switch ($tab) {
+    case 'config':
+        // No form: points to the provider instance (license key and limits of its own actions) and to the settings
+        // page of each plugin.
+        echo $OUTPUT->heading(get_string('config_heading', 'aiprovider_datacurso'));
+        echo $OUTPUT->render(new \aiprovider_datacurso\output\config_page());
+        break;
+
     case 'consumption':
         // Sync the local mirror from the external API, then render the Report Builder system report.
         \aiprovider_datacurso\local\sync\consumption_sync::sync();
@@ -120,7 +125,7 @@ switch ($tab) {
     case 'pluginslist':
         // Datacurso suite plugins with their install status, their state in the provider and a link to
         // their settings page here.
-        $page = new \aiprovider_datacurso\output\plugin_list_page(\aiprovider_datacurso\local\suite_plugins::get_overview());
+        $page = \aiprovider_datacurso\output\plugin_list_page::create();
         echo $OUTPUT->render($page);
         break;
 }

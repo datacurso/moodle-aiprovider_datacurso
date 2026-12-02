@@ -195,14 +195,37 @@ final class plugin_settings_test extends \advanced_testcase {
         $this->assertTrue(plugin_settings::is_enabled('local_forum_ai'));
     }
     /**
-     * A plugin has settings beyond "Enabled" only when it ships an extension.
+     * Every suite plugin has a settings page (its limits), and so does any component that ships an extension.
      *
-     * S5: the plugins tab links to the settings page only when there is something to configure.
+     * S5: the plugins tab links to the settings page of every plugin.
      */
-    public function test_has_settings_only_for_plugins_with_an_extension(): void {
+    public function test_has_settings_for_every_suite_plugin_and_extensions(): void {
         $this->assertTrue(plugin_settings::has_settings('local_fakesuite'));
         $this->assertFalse(plugin_settings::has_settings('local_fakeother'));
-        $this->assertFalse(plugin_settings::has_settings('local_forum_ai'));
+        foreach (array_keys(suite_plugins::get_all()) as $component) {
+            $this->assertTrue(plugin_settings::has_settings($component), $component);
+        }
+    }
+
+    /**
+     * Only a user with the manageconfig capability may change the configuration; viewing the reports is not enough.
+     */
+    public function test_manage_capability_is_separate_from_viewing_the_reports(): void {
+        $this->resetAfterTest();
+
+        $this->setAdminUser();
+        $this->assertTrue(plugin_settings::can_manage());
+        plugin_settings::require_manage_capability();
+
+        $user = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:viewreports', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $user->id, \context_system::instance());
+        $this->setUser($user);
+
+        $this->assertFalse(plugin_settings::can_manage());
+        $this->expectException(\required_capability_exception::class);
+        plugin_settings::require_manage_capability();
     }
 
     /**

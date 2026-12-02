@@ -16,9 +16,13 @@
 
 namespace aiprovider_datacurso\form;
 
+use aiprovider_datacurso\local\limit_consistency;
+use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\plugin_settings_extension;
+use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\suite_plugins;
+use aiprovider_datacurso\provider;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -27,10 +31,16 @@ require_once($CFG->libdir . '/formslib.php');
 /**
  * Settings of one suite plugin in the provider (native moodleform).
  *
- * Every plugin gets the "Enabled" field. When the plugin ships a settings extension
- * (`\<component>\aiprovider\settings_extension`), its fields, validation and saving are added.
+ * Every plugin gets, in this order: the "Enabled" field, its credit limit (enable, credits per window, window and
+ * estimated credits per action), its request limit (enable, requests per window and window; only the services in
+ * {@see request_limiter::SUPPORTED_SERVICES}) and, when the plugin
+ * ships a settings extension (`\<component>\aiprovider\settings_extension`), a section of its own with the fields,
+ * validation and saving of that extension. The license key is not here: it stays in the provider instance form.
  *
- * Custom data: `component` (string), the Frankenstyle name of the plugin.
+ * On Moodle 5.x both limits are kept in the config of the enabled Datacurso provider instance (see
+ * {@see limit_settings}); without one the limit sections are left out and only "Enabled" and the extension remain.
+ *
+ * Custom data: `component` (string), the Frankenstyle name of the plugin, which is also its service id.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -38,7 +48,7 @@ require_once($CFG->libdir . '/formslib.php');
  */
 class plugin_settings_form extends \moodleform {
     /**
-     * Form definition: the component, the "Enabled" field and the extension fields.
+     * Form definition: the component, "Enabled", the two limits and the extension fields.
      *
      * @return void
      */
@@ -56,8 +66,22 @@ class plugin_settings_form extends \moodleform {
         );
         $mform->setDefault('enabled', 1);
 
+        if (self::has_limit_settings()) {
+            $this->add_credit_limit_fields($mform);
+            if (request_limiter::is_supported($this->get_component())) {
+                $this->add_request_limit_fields($mform);
+            }
+        }
+
         $extension = $this->get_extension();
         if ($extension !== null) {
+            // The extension fields get a section of their own, so they never fall inside the last limit section.
+            $mform->addElement(
+                'header',
+                'extension_header',
+                get_string('pluginsettings_extension_heading', 'aiprovider_datacurso', $this->get_plugin_name())
+            );
+            $mform->setExpanded('extension_header', true);
             $extension->add_fields($mform);
         }
 
@@ -65,7 +89,144 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Validate the submission with the extension of the plugin, if any.
+     * Display name of the plugin whose settings the form edits.
+     *
+     * Suite plugins use the provider's strings; any other component its own `pluginname`, or the component name when
+     * it has none.
+     *
+     * @return string
+     */
+    private function get_plugin_name(): string {
+        $component = $this->get_component();
+        if (suite_plugins::is_suite_plugin($component)) {
+            return suite_plugins::get_display_name($component);
+        }
+        if (get_string_manager()->string_exists('pluginname', $component)) {
+            return get_string('pluginname', $component);
+        }
+        return $component;
+    }
+
+    /**
+     * Add the credit limit section: enable, credits per window, window and credits per action.
+     *
+     * @param \MoodleQuickForm $mform Form to add the fields to.
+     * @return void
+     */
+    private function add_credit_limit_fields(\MoodleQuickForm $mform): void {
+        $mform->addElement(
+            'header',
+            'creditlimit_header',
+            get_string('pluginsettings_creditlimit_heading', 'aiprovider_datacurso')
+        );
+        $mform->setExpanded('creditlimit_header', true);
+        $mform->addElement(
+            'static',
+            'creditlimit_desc',
+            '',
+            get_string('pluginsettings_creditlimit_desc', 'aiprovider_datacurso')
+        );
+
+        $mform->addElement('advcheckbox', 'creditlimit_enable', get_string('ratelimit_enable', 'aiprovider_datacurso'));
+        $mform->setType('creditlimit_enable', PARAM_INT);
+        $mform->addHelpButton('creditlimit_enable', 'ratelimit_enable', 'aiprovider_datacurso');
+
+        $mform->addElement(
+            'text',
+            'creditlimit_limit',
+            get_string('ratelimit_limit', 'aiprovider_datacurso'),
+            ['size' => 8]
+        );
+        $mform->setType('creditlimit_limit', PARAM_INT);
+        $mform->addHelpButton('creditlimit_limit', 'ratelimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf('creditlimit_limit', 'creditlimit_enable');
+
+        $this->add_window_group($mform, 'creditlimit', 'ratelimit_window');
+
+        $mform->addElement(
+            'static',
+            'creditperaction_head',
+            \html_writer::tag('strong', get_string('ratelimit_creditperaction', 'aiprovider_datacurso'), ['class' => 'h5']),
+            \html_writer::tag(
+                'span',
+                get_string('ratelimit_creditperaction_desc', 'aiprovider_datacurso'),
+                ['class' => 'text-muted']
+            )
+        );
+        $mform->hideIf('creditperaction_head', 'creditlimit_enable');
+        foreach (provider::get_actions_for_service($this->get_component()) as $action) {
+            $name = "creditperaction[{$action['key']}]";
+            $mform->addElement('text', $name, (string) $action['name'], ['size' => 8]);
+            $mform->setType($name, PARAM_INT);
+            $mform->addHelpButton($name, 'ratelimit_creditperaction', 'aiprovider_datacurso');
+            $mform->hideIf($name, 'creditlimit_enable');
+        }
+    }
+
+    /**
+     * Add the request limit section: enable, requests per window and window.
+     *
+     * @param \MoodleQuickForm $mform Form to add the fields to.
+     * @return void
+     */
+    private function add_request_limit_fields(\MoodleQuickForm $mform): void {
+        $mform->addElement(
+            'header',
+            'requestlimit_header',
+            get_string('pluginsettings_requestlimit_heading', 'aiprovider_datacurso')
+        );
+        $mform->setExpanded('requestlimit_header', true);
+        $mform->addElement(
+            'static',
+            'requestlimit_desc',
+            '',
+            get_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso')
+        );
+
+        $mform->addElement('advcheckbox', 'requestlimit_enable', get_string('requestlimit_enable', 'aiprovider_datacurso'));
+        $mform->setType('requestlimit_enable', PARAM_INT);
+        $mform->addHelpButton('requestlimit_enable', 'requestlimit_enable', 'aiprovider_datacurso');
+
+        $mform->addElement(
+            'text',
+            'requestlimit_limit',
+            get_string('requestlimit_limit', 'aiprovider_datacurso'),
+            ['size' => 8]
+        );
+        $mform->setType('requestlimit_limit', PARAM_INT);
+        $mform->addHelpButton('requestlimit_limit', 'requestlimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf('requestlimit_limit', 'requestlimit_enable');
+
+        $this->add_window_group($mform, 'requestlimit', 'requestlimit_window');
+    }
+
+    /**
+     * Add a window (value and unit side by side) named `<prefix>_windowvalue` and `<prefix>_windowunit`.
+     *
+     * @param \MoodleQuickForm $mform Form to add the fields to.
+     * @param string $prefix Field prefix, `creditlimit` or `requestlimit`.
+     * @param string $stringid Label string, which also has the `_help` string.
+     * @return void
+     */
+    private function add_window_group(\MoodleQuickForm $mform, string $prefix, string $stringid): void {
+        $unitoptions = [];
+        foreach (limit_settings::UNITS as $unit) {
+            $unitoptions[$unit] = get_string($unit, 'aiprovider_datacurso');
+        }
+        $group = [
+            $mform->createElement('text', "{$prefix}_windowvalue", '', ['size' => 6]),
+            $mform->createElement('select', "{$prefix}_windowunit", '', $unitoptions),
+        ];
+        $mform->addGroup($group, "{$prefix}_windowgroup", get_string($stringid, 'aiprovider_datacurso'), ' ', false);
+        $mform->setType("{$prefix}_windowvalue", PARAM_INT);
+        $mform->addHelpButton("{$prefix}_windowgroup", $stringid, 'aiprovider_datacurso');
+        $mform->hideIf("{$prefix}_windowgroup", "{$prefix}_enable");
+    }
+
+    /**
+     * Validate the limits and, with the extension of the plugin if any, its fields.
+     *
+     * The credit limit may be 0 (unlimited) and its costs may be 0; the request limit and both windows need 1 or more.
      *
      * @param array $data Submitted data.
      * @param array $files Submitted files.
@@ -73,6 +234,27 @@ class plugin_settings_form extends \moodleform {
      */
     public function validation($data, $files): array {
         $errors = parent::validation($data, $files);
+        $invalid = get_string('error_positivevalue', 'aiprovider_datacurso');
+
+        if (isset($data['creditlimit_limit']) && (int) $data['creditlimit_limit'] < 0) {
+            $errors['creditlimit_limit'] = $invalid;
+        }
+        if (isset($data['creditlimit_windowvalue']) && (int) $data['creditlimit_windowvalue'] < 1) {
+            $errors['creditlimit_windowgroup'] = $invalid;
+        }
+        foreach ((array) ($data['creditperaction'] ?? []) as $key => $value) {
+            if ((int) $value < 0) {
+                $errors["creditperaction[{$key}]"] = $invalid;
+            }
+        }
+        $supported = request_limiter::is_supported($this->get_component());
+        if ($supported && isset($data['requestlimit_limit']) && (int) $data['requestlimit_limit'] < 1) {
+            $errors['requestlimit_limit'] = $invalid;
+        }
+        if ($supported && isset($data['requestlimit_windowvalue']) && (int) $data['requestlimit_windowvalue'] < 1) {
+            $errors['requestlimit_windowgroup'] = $invalid;
+        }
+
         $extension = $this->get_extension();
         if ($extension !== null) {
             $errors = array_merge($errors, $extension->validate($data));
@@ -99,6 +281,15 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
+     * Whether the limits can be edited: they are kept in an enabled Datacurso provider instance.
+     *
+     * @return bool
+     */
+    public static function has_limit_settings(): bool {
+        return limit_settings::get_provider_instance() !== null;
+    }
+
+    /**
      * Stop unless the component is one of the suite plugins.
      *
      * @param string $component Frankenstyle component name.
@@ -112,7 +303,7 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Values that prefill the form: the state of the plugin plus the values of its extension.
+     * Values that prefill the form: the state of the plugin, its two limits and the values of its extension.
      *
      * @param string $component Frankenstyle component name of a suite plugin.
      * @return array<string, mixed>
@@ -122,6 +313,25 @@ class plugin_settings_form extends \moodleform {
             'component' => $component,
             'enabled' => plugin_settings::is_enabled($component) ? 1 : 0,
         ];
+        if (self::has_limit_settings()) {
+            $credit = limit_settings::get_credit_settings($component);
+            $data += [
+                'creditlimit_enable' => $credit['enable'],
+                'creditlimit_limit' => $credit['limit'],
+                'creditlimit_windowvalue' => $credit['windowvalue'],
+                'creditlimit_windowunit' => $credit['windowunit'],
+                'creditperaction' => $credit['credit'],
+            ];
+            if (request_limiter::is_supported($component)) {
+                $requests = limit_settings::get_request_settings($component);
+                $data += [
+                    'requestlimit_enable' => $requests['enable'],
+                    'requestlimit_limit' => $requests['limit'],
+                    'requestlimit_windowvalue' => $requests['windowvalue'],
+                    'requestlimit_windowunit' => $requests['windowunit'],
+                ];
+            }
+        }
         $extension = plugin_settings::get_extension($component);
         if ($extension !== null) {
             $data = array_merge($data, $extension->get_data());
@@ -130,7 +340,10 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Save the state of a plugin and the values of its extension.
+     * Save the state of a plugin, its two limits and the values of its extension.
+     *
+     * A submission without the fields of a limit leaves that limit as it is. The request limit is only saved for the
+     * services that support it, and the limits only when an enabled provider instance exists to keep them.
      *
      * @param string $component Frankenstyle component name of a suite plugin.
      * @param \stdClass $data Submitted data from get_data().
@@ -139,14 +352,50 @@ class plugin_settings_form extends \moodleform {
      * @throws \moodle_exception When the component is not a suite plugin.
      */
     public static function save(string $component, \stdClass $data): void {
-        require_capability('aiprovider/datacurso:manageconfig', \context_system::instance());
+        plugin_settings::require_manage_capability();
         self::require_suite_plugin($component);
 
         plugin_settings::set_enabled($component, !empty($data->enabled));
+
+        if (self::has_limit_settings()) {
+            $credit = limit_settings::get_credit_settings($component);
+            limit_settings::save_credit_settings(
+                $component,
+                property_exists($data, 'creditlimit_enable') ? !empty($data->creditlimit_enable) : (bool) $credit['enable'],
+                (int) ($data->creditlimit_limit ?? $credit['limit']),
+                (int) ($data->creditlimit_windowvalue ?? $credit['windowvalue']),
+                (string) ($data->creditlimit_windowunit ?? $credit['windowunit']),
+                array_merge($credit['credit'], (array) ($data->creditperaction ?? []))
+            );
+
+            if (request_limiter::is_supported($component)) {
+                $requests = limit_settings::get_request_settings($component);
+                limit_settings::save_request_settings(
+                    $component,
+                    property_exists($data, 'requestlimit_enable')
+                        ? !empty($data->requestlimit_enable) : (bool) $requests['enable'],
+                    (int) ($data->requestlimit_limit ?? $requests['limit']),
+                    (int) ($data->requestlimit_windowvalue ?? $requests['windowvalue']),
+                    (string) ($data->requestlimit_windowunit ?? $requests['windowunit'])
+                );
+            }
+        }
 
         $extension = plugin_settings::get_extension($component);
         if ($extension !== null) {
             $extension->save($data);
         }
+    }
+
+    /**
+     * Warning to show when the saved credit limit and request limit of a plugin contradict.
+     *
+     * Saving is never blocked by it.
+     *
+     * @param string $component Frankenstyle component name of a suite plugin.
+     * @return string|null
+     */
+    public static function get_limit_warning(string $component): ?string {
+        return limit_consistency::get_warning($component);
     }
 }
