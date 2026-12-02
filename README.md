@@ -193,10 +193,18 @@ From the same configuration page of the **Datacurso AI Provider**, you can enabl
 
 ## Consumption limits and credits per action
 
-The **Configuration** tab of the reports page shows whether the provider is enabled and points to the settings page of the provider (license key and the credit limit of its own actions). The limits are configured per plugin, on the settings page of each Datacurso plugin (`Reports > Datacurso AI reports`,
-**Plugins** tab, **Settings** link of the plugin). The limits of the provider's own text and image actions are on the
-provider settings page, next to the license key. The license key is only there. Changing them needs the
-`aiprovider/datacurso:manageconfig` capability.
+The **Configuration** tab of the reports page shows whether the provider is enabled and points to the settings page of
+the provider, which holds only the license key. The limits are configured per plugin, on the settings page of each
+Datacurso plugin (`Reports > Datacurso AI reports`, **Plugins** tab, **Settings** link of the plugin). Changing them needs
+the `aiprovider/datacurso:manageconfig` capability.
+
+The first row of the **Plugins** tab is the **Datacurso AI Provider** itself. Its switch enables or disables the
+provider, the same state as `Site administration > General > AI > AI providers` (it also needs `moodle/site:config`),
+and its **Settings** link opens the credit limit of the provider's own text and image actions. The license key is set
+only on the settings page of the provider (`Site administration > General > AI > AI providers > Datacurso`). On a new site the provider is disabled, like any other AI provider, until an administrator enables it.
+
+On the settings page of a plugin, the fields the plugin adds itself (for example the AI service of Jedomi) are in a
+section of their own, "<plugin> settings", after the limits.
 
 Two independent limits exist per plugin. Each applies per user within a time window (minutes, hours or days), and the one
 reached first blocks the request:

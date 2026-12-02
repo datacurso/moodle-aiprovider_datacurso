@@ -17,14 +17,13 @@
 namespace aiprovider_datacurso;
 
 /**
- * Tests for the settings page of the provider itself: the license key and the limits of its own actions.
+ * Tests for the settings page of the provider itself: the license key only.
  *
  * @package    aiprovider_datacurso
  * @category   test
  * @copyright  2026 Datacurso
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers \aiprovider_datacurso\admin_setting_ratelimit_window
- * @covers \aiprovider_datacurso\admin_setting_credit_per_action
+ * @covers \aiprovider_datacurso\local\provider_settings::create_license_key_setting
  */
 final class settings_test extends \advanced_testcase {
     /**
@@ -43,113 +42,49 @@ final class settings_test extends \advanced_testcase {
     }
 
     /**
-     * Find a setting of the page by its short name.
+     * Settings of the page that belong to the provider's config, keyed by their short name.
      *
      * @param \admin_settingpage $page Settings page.
-     * @param string $name Setting name without the plugin prefix.
-     * @return \admin_setting
+     * @return array<string, \admin_setting>
      */
-    private function find(\admin_settingpage $page, string $name): \admin_setting {
-        foreach ($page->settings as $key => $setting) {
-            if ($key === 'aiprovider_datacurso' . $name) {
-                return $setting;
+    private function own_settings(\admin_settingpage $page): array {
+        $settings = [];
+        foreach ($page->settings as $setting) {
+            if ($setting->plugin === 'aiprovider_datacurso') {
+                $settings[$setting->name] = $setting;
             }
         }
-        $this->fail("The settings page has no setting '{$name}'.");
+        return $settings;
     }
 
     /**
-     * The page keeps the license key and adds the limits of the provider's own text and image actions.
+     * The page holds only the general heading and the license key: the limits live on the provider entry of the
+     * plugins list.
      */
-    public function test_page_has_the_license_key_and_the_own_action_limits(): void {
+    public function test_page_has_only_the_license_key(): void {
         $this->resetAfterTest();
-        $page = $this->get_settings_page();
+        $settings = $this->own_settings($this->get_settings_page());
 
-        $this->find($page, 'licensekey');
-        foreach (
-            [
-                'ratelimit_aiprovider_datacurso_enable',
-                'ratelimit_aiprovider_datacurso_limit',
-                'ratelimit_aiprovider_datacurso_window',
-                'ratelimit_aiprovider_datacurso_creditperaction',
-            ] as $name
-        ) {
-            $this->find($page, $name);
-        }
-        // The request limit is not offered for the provider's own actions.
-        $keys = array_keys((array) $page->settings);
-        $this->assertEmpty(array_filter($keys, static fn($key) => str_contains($key, 'requests')));
+        // Core adds the save button, the actions heading and the actions table after the plugin's own settings.
+        $own = array_values(array_diff(array_keys($settings), ['savebutton', 'generals']));
+        $this->assertSame(['general', 'licensekey'], $own);
+        $this->assertInstanceOf(\admin_setting_configpasswordunmask::class, $settings['licensekey']);
+        $this->assertSame('aiprovider_datacurso\local\license_region::forget', $settings['licensekey']->updatedcallback);
     }
 
     /**
-     * The limit settings write the same config names and encodings the former form used.
+     * Saving a new license key from the page forgets the region resolved for the former key.
      */
-    public function test_settings_write_the_historical_config_names(): void {
+    public function test_saving_the_license_key_forgets_the_region(): void {
         $this->resetAfterTest();
         $page = $this->get_settings_page();
+        set_config(local\license_region::REGION, 'eu', 'aiprovider_datacurso');
 
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_enable')->write_setting(1));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_limit')->write_setting('45'));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_window')
-            ->write_setting(['value' => '2', 'unit' => 'days']));
-        $this->assertSame('', $this->find($page, 'ratelimit_aiprovider_datacurso_creditperaction')
-            ->write_setting(['text' => '3', 'image' => '40']));
+        $errors = \admin_write_settings((object) ['s_aiprovider_datacurso_licensekey' => 'DC-NEW']);
 
-        $this->assertSame('1', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_enable'));
-        $this->assertSame('45', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_limit'));
-        $this->assertSame(
-            ['value' => 2, 'unit' => 'days'],
-            json_decode(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_window'), true)
-        );
-        $this->assertSame(
-            ['text' => 3, 'image' => 40],
-            json_decode(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_creditperaction'), true)
-        );
-    }
-
-    /**
-     * Invalid values are rejected: a window below 1 or with an unknown unit, a negative credit.
-     */
-    public function test_settings_reject_invalid_values(): void {
-        $this->resetAfterTest();
-        $page = $this->get_settings_page();
-        $window = $this->find($page, 'ratelimit_aiprovider_datacurso_window');
-        $credit = $this->find($page, 'ratelimit_aiprovider_datacurso_creditperaction');
-
-        $this->assertNotSame('', $window->write_setting(['value' => '0', 'unit' => 'hours']));
-        $this->assertNotSame('', $window->write_setting(['value' => '1', 'unit' => 'fortnights']));
-        $this->assertNotSame('', $credit->write_setting(['text' => '-1', 'image' => '30']));
-        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_window'));
-    }
-
-    /**
-     * The page shows the stored values, or the catalog defaults when nothing is saved.
-     */
-    public function test_settings_read_defaults_and_stored_values(): void {
-        $this->resetAfterTest();
-        $page = $this->get_settings_page();
-        $credit = $this->find($page, 'ratelimit_aiprovider_datacurso_creditperaction');
-
-        $this->assertSame(['text' => 1, 'image' => 30], $credit->get_setting());
-        $this->assertSame(
-            ['value' => 1, 'unit' => 'hours'],
-            $this->find($page, 'ratelimit_aiprovider_datacurso_window')->get_setting()
-        );
-
-        local\limit_settings::save_credit_settings('aiprovider_datacurso', true, 9, 1, 'hours', ['text' => 2, 'image' => 5]);
-        $this->assertSame(['text' => 2, 'image' => 5], $credit->get_setting());
-    }
-
-    /**
-     * The page points to the plugins list for the limits of the other plugins, not to the removed tab.
-     */
-    public function test_page_links_to_the_plugins_list(): void {
-        $this->resetAfterTest();
-        $page = $this->get_settings_page();
-
-        $html = $this->find($page, 'ratelimits_moved')->output_html('');
-
-        $this->assertStringContainsString('tab=pluginslist', $html);
-        $this->assertStringNotContainsString('tab=config', $html);
+        $this->assertNotEmpty($page);
+        $this->assertSame(1, $errors);
+        $this->assertSame('DC-NEW', get_config('aiprovider_datacurso', 'licensekey'));
+        $this->assertFalse(get_config('aiprovider_datacurso', local\license_region::REGION));
     }
 }

@@ -55,6 +55,22 @@ Feature: Restricted access to the reports page
     And I press "Save changes"
     Then I should see "have been saved"
 
+  Scenario: A user with the manage-configuration permission but without site configuration manages the credit limit of the provider
+    Given the following "permission overrides" exist:
+      | capability                         | permission | role    | contextlevel | reference |
+      | aiprovider/datacurso:manageconfig  | Allow      | manager | System       |           |
+    And I log in as "manager"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    Then I should see "Credit limit"
+    And I should not see "License key"
+    And I press "Save changes"
+    And I should see "have been saved"
+
+  Scenario: A user with only the view-reports permission cannot open the settings page of the provider
+    Given I log in as "manager"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    Then I should see "Sorry, but you do not currently have permissions to do that"
+
   Scenario: A user without the permission is denied the reports page
     Given I log in as "teacher"
     When I try to open the Datacurso AI provider reports page directly

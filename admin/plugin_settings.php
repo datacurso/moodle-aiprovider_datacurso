@@ -16,7 +16,7 @@
 
 /**
  * Settings of one Datacurso suite plugin: "Enabled", its credit limit and request limit, and the fields of the
- * plugin's extension.
+ * plugin's extension; or of the provider itself (component aiprovider_datacurso): its license key and credit limit.
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -37,7 +37,7 @@ require_login();
 plugin_settings::require_manage_capability();
 plugin_settings_form::require_suite_plugin($component);
 
-$pluginname = get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso');
+$pluginname = suite_plugins::get_display_name($component);
 $returnurl = new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']);
 
 $PAGE->set_context($context);

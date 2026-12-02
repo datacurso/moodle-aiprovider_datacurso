@@ -1,6 +1,6 @@
 @aiprovider @aiprovider_datacurso @MDL-E2E-004
 Feature: Datacurso plugins list tab
-  In order to know which suite plugins are installed and switch them on or off
+  In order to know which suite plugins are installed and switch them, and the provider itself, on or off
   As an administrator
   I need the plugins list to show each plugin, its install status, an "Enabled" switch and a link to its settings
 
@@ -8,8 +8,9 @@ Feature: Datacurso plugins list tab
     Given I log in as "admin"
     And I visit "/ai/provider/datacurso/admin/report_sections.php?tab=pluginslist"
 
-  Scenario: The nine suite plugins are listed with their switch, settings and moodle.org link
-    Then I should see "Course Creator AI"
+  Scenario: The provider and the nine suite plugins are listed with their switch, settings and moodle.org link
+    Then I should see "Datacurso AI Provider"
+    And I should see "Course Creator AI"
     And I should see "Ranking Activities AI"
     And I should see "Forum AI"
     And I should see "Assign AI"
@@ -53,3 +54,32 @@ Feature: Datacurso plugins list tab
     And I set the field "Enabled" to "0"
     And I press "Cancel"
     Then "Disable Jedomi" "checkbox" should exist in the "Jedomi" "table_row"
+
+  Scenario: The provider is the first row, installed, disabled by default and with its settings link
+    Then "Datacurso AI Provider" "text" should appear before "Course Creator AI" "text"
+    And "Enable Datacurso AI Provider" "checkbox" should exist in the "Datacurso AI Provider" "table_row"
+    And "Settings" "link" should exist in the "Datacurso AI Provider" "table_row"
+    And "Datacurso AI Provider link" "link" should exist in the "Datacurso AI Provider" "table_row"
+
+  @javascript
+  Scenario: Enable and disable the provider from its switch without leaving the tab
+    When I toggle the "Enable Datacurso AI Provider" admin switch "on"
+    Then I should see "Datacurso AI Provider enabled."
+    And I reload the page
+    And "Disable Datacurso AI Provider" "checkbox" should exist in the "Datacurso AI Provider" "table_row"
+    And I toggle the "Disable Datacurso AI Provider" admin switch "off"
+    And I should see "Datacurso AI Provider disabled."
+    And I reload the page
+    And "Enable Datacurso AI Provider" "checkbox" should exist in the "Datacurso AI Provider" "table_row"
+
+  Scenario: The settings page of the provider holds only its credit limit
+    When I click on "Settings" "link" in the "Datacurso AI Provider" "table_row"
+    Then I should see "Datacurso AI Provider settings"
+    And I should see "Credit limit"
+    And I should not see "License key"
+    And I should not see "Request limit"
+    And "Enabled" "field" should not exist
+    And I press "Save changes"
+    And I should see "The settings of Datacurso AI Provider have been saved."
+    And I visit "/admin/settings.php?section=aiprovider_datacurso"
+    And I should see "License key"

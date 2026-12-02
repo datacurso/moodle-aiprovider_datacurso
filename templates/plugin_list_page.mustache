@@ -17,7 +17,8 @@
 {{!
     @template aiprovider_datacurso/plugin_list_page
 
-    Table of the Datacurso suite plugins in the plugins tab of the provider reports: name, description,
+    Table of the provider itself (first row) and the Datacurso suite plugins in the plugins tab of the provider
+    reports: name, description,
     whether the plugin is installed, a switch that enables or disables it in the provider (installed
     plugins only), a link to its settings page in the provider (only when the plugin adds its own fields)
     and an icon link to its page on moodle.org. The switch follows the core AI "Actions" tables.
@@ -34,7 +35,7 @@
 
     Context variables required for this template:
     * hasplugins bool - True when there is at least one plugin to list.
-    * plugins array - One entry per suite plugin, each with:
+    * plugins array - One entry for the provider and one per suite plugin, each with:
         * component string - Frankenstyle component name.
         * name string - Display name of the plugin.
         * description string - Short description of the plugin.
