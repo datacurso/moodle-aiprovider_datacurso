@@ -20,6 +20,7 @@ use aiprovider_datacurso\local\limit_consistency;
 use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\plugin_settings_extension;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\suite_plugins;
 use aiprovider_datacurso\local\tenant_resolver;
@@ -30,13 +31,18 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/formslib.php');
 
 /**
- * Settings of one suite plugin in the provider (native moodleform).
+ * Settings of one suite plugin, or of the provider itself, in the provider (native moodleform).
  *
- * Every plugin gets, in this order: the "Enabled" field, its credit limit (enable, credits per window, window and
+ * Every suite plugin gets, in this order: the "Enabled" field, its credit limit (enable, credits per window, window and
  * estimated credits per action), its request limit (enable, requests per window and window; only the services in
- * {@see request_limiter::SUPPORTED_SERVICES}) and, when the plugin
- * ships a settings extension (`\<component>\aiprovider\settings_extension`), the fields, validation and saving of
+ * {@see request_limiter::SUPPORTED_SERVICES}) and, when the plugin ships a settings extension
+ * (`\<component>\aiprovider\settings_extension`), a section of its own with the fields, validation and saving of
  * that extension. The license key is not here: it lives only on the settings page of the provider itself.
+ *
+ * The provider itself (`aiprovider_datacurso`, {@see provider_settings}) gets only its credit limit, and only on the site
+ * scope: its license key lives on the main settings page, it has no "Enabled" field (its switch in the plugins list
+ * changes the real state of the AI provider), no request limit and no extension. A tenant keeps the provider's limit on
+ * its tenant configuration page.
  *
  * On Moodle Workplace the "Enabled" field and both limits are kept for the scope being edited (a tenant, or the site
  * default that every tenant without values of its own inherits). The fields of the extension are kept per site, so
@@ -52,7 +58,8 @@ require_once($CFG->libdir . '/formslib.php');
  */
 class plugin_settings_form extends \moodleform {
     /**
-     * Form definition: the component, "Enabled", the two limits and the extension fields.
+     * Form definition: the component, "Enabled" (not for the provider), the two limits and the extension fields in
+     * their own section.
      *
      * @return void
      */
@@ -62,13 +69,15 @@ class plugin_settings_form extends \moodleform {
         $mform->addElement('hidden', 'component', $this->get_component());
         $mform->setType('component', PARAM_COMPONENT);
 
-        $mform->addElement(
-            'advcheckbox',
-            'enabled',
-            get_string('pluginsettings_enabled', 'aiprovider_datacurso'),
-            get_string('pluginsettings_enabled_desc', 'aiprovider_datacurso')
-        );
-        $mform->setDefault('enabled', 1);
+        if (!provider_settings::is_provider($this->get_component())) {
+            $mform->addElement(
+                'advcheckbox',
+                'enabled',
+                get_string('pluginsettings_enabled', 'aiprovider_datacurso'),
+                get_string('pluginsettings_enabled_desc', 'aiprovider_datacurso')
+            );
+            $mform->setDefault('enabled', 1);
+        }
 
         $this->add_credit_limit_fields($mform);
         if (request_limiter::is_supported($this->get_component())) {
@@ -77,10 +86,36 @@ class plugin_settings_form extends \moodleform {
 
         $extension = $this->get_extension();
         if ($extension !== null) {
+            // The extension fields get a section of their own, so they never fall inside the last limit section.
+            $mform->addElement(
+                'header',
+                'extension_header',
+                get_string('pluginsettings_extension_heading', 'aiprovider_datacurso', $this->get_plugin_name())
+            );
+            $mform->setExpanded('extension_header', true);
             $extension->add_fields($mform);
         }
 
         $this->add_action_buttons();
+    }
+
+    /**
+     * Display name of the plugin whose settings the form edits.
+     *
+     * Suite plugins and the provider use the provider's strings; any other component its own `pluginname`, or the
+     * component name when it has none.
+     *
+     * @return string
+     */
+    private function get_plugin_name(): string {
+        $component = $this->get_component();
+        if (suite_plugins::is_suite_plugin($component) || provider_settings::is_provider($component)) {
+            return suite_plugins::get_display_name($component);
+        }
+        if (get_string_manager()->string_exists('pluginname', $component)) {
+            return get_string('pluginname', $component);
+        }
+        return $component;
     }
 
     /**
@@ -258,13 +293,17 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Settings extension used for a scope: the plugin's one on the site default, none on a tenant.
+     * Settings extension used for a scope: the plugin's one on the site default, none on a tenant, and never one for
+     * the provider itself.
      *
      * @param string $component Frankenstyle component name.
      * @param int|null $tenantid Scope; null is the tenant of the current user.
      * @return plugin_settings_extension|null
      */
     private static function scope_extension(string $component, ?int $tenantid): ?plugin_settings_extension {
+        if (provider_settings::is_provider($component)) {
+            return null;
+        }
         if (plugin_settings::resolve_tenant($tenantid) !== tenant_resolver::NO_TENANT) {
             return null;
         }
@@ -272,30 +311,34 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Stop unless the component is one of the suite plugins.
+     * Stop unless the component is one of the suite plugins or the provider itself, the only components with a
+     * settings page.
      *
      * @param string $component Frankenstyle component name.
      * @return void
      * @throws \moodle_exception When the component is not in the list.
      */
     public static function require_suite_plugin(string $component): void {
-        if (!suite_plugins::is_suite_plugin($component)) {
+        if (!suite_plugins::is_suite_plugin($component) && !provider_settings::is_provider($component)) {
             throw new \moodle_exception('invalidsuiteplugin', 'aiprovider_datacurso', '', s($component));
         }
     }
 
     /**
-     * Values that prefill the form: the state of the plugin, its two limits and the values of its extension.
+     * Values that prefill the form: the state of the plugin (none for the provider), its two limits and the values of
+     * its extension.
      *
-     * @param string $component Frankenstyle component name of a suite plugin.
+     * @param string $component Frankenstyle component name of a suite plugin or of the provider.
      * @param int|null $tenantid Scope; null is the tenant of the current user.
      * @return array<string, mixed>
      */
     public static function current_data(string $component, ?int $tenantid = null): array {
         $credit = limit_settings::get_credit_settings($component, $tenantid);
-        $data = [
-            'component' => $component,
-            'enabled' => plugin_settings::is_enabled($component, $tenantid) ? 1 : 0,
+        $data = ['component' => $component];
+        if (!provider_settings::is_provider($component)) {
+            $data['enabled'] = plugin_settings::is_enabled($component, $tenantid) ? 1 : 0;
+        }
+        $data += [
             'creditlimit_enable' => $credit['enable'],
             'creditlimit_limit' => $credit['limit'],
             'creditlimit_windowvalue' => $credit['windowvalue'],
@@ -321,21 +364,29 @@ class plugin_settings_form extends \moodleform {
     /**
      * Save the state of a plugin, its two limits and the values of its extension.
      *
+     * For the provider itself only the site credit limit is saved: its enabled state is never touched here, a submitted
+     * license key is ignored (the license key is set only on the main settings page) and a tenant scope is refused (a
+     * tenant keeps the provider's limit on its tenant configuration page).
      * A submission without the fields of a limit leaves that limit as it is. The request limit is only saved for the
      * services that support it.
      *
-     * @param string $component Frankenstyle component name of a suite plugin.
+     * @param string $component Frankenstyle component name of a suite plugin or of the provider.
      * @param \stdClass $data Submitted data from get_data().
      * @param int|null $tenantid Scope; null is the tenant of the current user.
      * @return void
      * @throws \required_capability_exception When the current user may not change the configuration.
-     * @throws \moodle_exception When the scope is another tenant or the component is not a suite plugin.
+     * @throws \moodle_exception When the scope is another tenant, the component is neither a suite plugin nor the
+     *     provider, or the component is the provider and the scope a tenant.
      */
     public static function save(string $component, \stdClass $data, ?int $tenantid = null): void {
         $tenantid = plugin_settings::require_manage_scope($tenantid);
         self::require_suite_plugin($component);
 
-        plugin_settings::set_enabled($component, !empty($data->enabled), $tenantid);
+        if (provider_settings::is_provider($component)) {
+            provider_settings::require_site_scope($tenantid);
+        } else {
+            plugin_settings::set_enabled($component, !empty($data->enabled), $tenantid);
+        }
 
         $credit = limit_settings::get_credit_settings($component, $tenantid);
         limit_settings::save_credit_settings(

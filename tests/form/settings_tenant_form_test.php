@@ -144,4 +144,70 @@ final class settings_tenant_form_test extends \advanced_testcase {
         $this->setUser($user);
         return \aiprovider_datacurso\local\tenant_resolver::get_tenant_id((int) $user->id);
     }
+
+    /**
+     * A site administrator acting on a tenant from the plugins list (scope selector) edits that tenant: its switch,
+     * its license key and the limit of the provider's own actions. Their own tenant and the site keep their values.
+     *
+     * Workplace: the provider row of a tenant scope links to settings_tenant.php?tenantid=<tenant>.
+     */
+    public function test_site_admin_saves_the_tenant_asked_for(): void {
+        $this->resetAfterTest();
+        if (!\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $this->setAdminUser();
+        $owntenant = \aiprovider_datacurso\local\tenant_resolver::get_tenant_id();
+        $tenantid = (int) $this->getDataGenerator()->get_plugin_generator('tool_tenant')->create_tenant()->id;
+
+        $saved = settings_tenant_form::save((object) [
+            'provider_enabled' => 0,
+            'licensekey' => 'TENANT-KEY',
+            'ratelimit_aiprovider_datacurso_enable' => 1,
+            'ratelimit_aiprovider_datacurso_limit' => 77,
+        ], $tenantid);
+
+        $this->assertSame($tenantid, $saved);
+        $this->assertTrue(\aiprovider_datacurso\local\provider_status::is_tenant_disabled($tenantid));
+        $this->assertFalse(\aiprovider_datacurso\local\provider_status::is_tenant_disabled($owntenant));
+        $this->assertSame(
+            'TENANT-KEY',
+            \aiprovider_datacurso\local\tenant_config::get_stored('aiprovider_datacurso', $tenantid, 'licensekey')
+        );
+        $this->assertNull(\aiprovider_datacurso\local\tenant_config::get_stored('aiprovider_datacurso', $owntenant, 'licensekey'));
+        $credit = \aiprovider_datacurso\local\limit_settings::get_credit_settings('aiprovider_datacurso', $tenantid);
+        $this->assertSame(77, $credit['limit']);
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_limit'));
+
+        // The form opened for that tenant shows its values.
+        $form = new settings_tenant_form(null, ['tenantid' => $tenantid]);
+        $data = (new \ReflectionMethod($form, 'get_initial_data'))->invoke($form);
+        $this->assertSame(0, $data->provider_enabled);
+        $this->assertSame('TENANT-KEY', $data->licensekey);
+        $this->assertSame(77, $data->ratelimit_aiprovider_datacurso_limit);
+    }
+
+    /**
+     * A tenant manager cannot open or save the configuration of another tenant.
+     */
+    public function test_tenant_manager_cannot_save_another_tenant(): void {
+        $this->resetAfterTest();
+        if (!\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $this->login_tenant_admin();
+        $other = (int) $this->getDataGenerator()->get_plugin_generator('tool_tenant')->create_tenant()->id;
+
+        try {
+            settings_tenant_form::save((object) ['provider_enabled' => 0, 'licensekey' => 'HIJACK'], $other);
+            $this->fail('Another tenant must be refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+        $this->assertFalse(\aiprovider_datacurso\local\provider_status::is_tenant_disabled($other));
+        $this->assertNull(\aiprovider_datacurso\local\tenant_config::get_stored('aiprovider_datacurso', $other, 'licensekey'));
+
+        $this->expectException(\moodle_exception::class);
+        settings_tenant_form::resolve_scope($other);
+    }
 }
