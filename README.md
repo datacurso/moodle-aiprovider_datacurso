@@ -220,6 +220,22 @@ licence key and the tenant switch of the provider. Each service also declares ho
 the token manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
 consumption of an action: the real charge is still calculated by the token manager.
 
+The first row of the plugins list is the **Datacurso AI Provider** itself, and it acts on the scope shown:
+
+- On the site scope ("Site default" in the scope selector, or a site without tenancy) its switch enables or disables
+  the provider for the whole site, the same state as `Site administration > General > AI > AI providers` (it needs
+  `moodle/site:config`), and its **Settings** link opens the site credit limit of the provider's own text and image
+  actions.
+- On a tenant scope (a tenant administrator, or a site administrator who chose a tenant) its switch is the tenant switch
+  of the provider and its **Settings** link opens the tenant configuration page of that tenant (licence key, switch and
+  the limit of the provider's own actions). While the provider is disabled for the whole site, the tenant row shows it
+  disabled and offers no switch.
+
+The site licence key is set only on the settings page of the provider (`Site administration > General > AI > AI
+providers > Datacurso`). On a new site the provider is disabled, like any other AI provider, until an administrator
+enables it. On the settings page of a plugin, the fields the plugin adds itself (for example the AI service of Jedomi)
+are in a section of their own, "<plugin> settings", after the limits.
+
 Jedomi (`local_jedomi`) has one value per action, 2 credits each by default. The provider tells the action from the
 route Jedomi calls, so Jedomi needs no extra parameter:
 

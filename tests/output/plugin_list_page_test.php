@@ -17,7 +17,10 @@
 namespace aiprovider_datacurso\output;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\provider_status;
 use aiprovider_datacurso\local\suite_plugins;
+use aiprovider_datacurso\local\tenant_resolver;
 
 /**
  * Tests for the plugins tab of the provider reports.
@@ -28,6 +31,7 @@ use aiprovider_datacurso\local\suite_plugins;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers \aiprovider_datacurso\output\plugin_list_page
  * @covers \aiprovider_datacurso\local\suite_plugins::get_overview
+ * @covers \aiprovider_datacurso\local\provider_settings::get_overview_row
  */
 final class plugin_list_page_test extends \advanced_testcase {
     /**
@@ -229,5 +233,90 @@ final class plugin_list_page_test extends \advanced_testcase {
         $data = (new plugin_list_page([$row], 7, '', null, false))->export_for_template($PAGE->get_renderer('core'));
         $this->assertFalse($data['plugins'][0]['hastoggle']);
         $this->assertArrayNotHasKey('toggle', $data['plugins'][0]);
+    }
+
+    /**
+     * On the site scope the tab lists the provider first, always installed, with the state of the core AI provider,
+     * its switch and the link to its credit limit page, followed by the nine suite plugins.
+     */
+    public function test_the_provider_is_the_first_row(): void {
+        global $PAGE;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $data = plugin_list_page::create(tenant_resolver::NO_TENANT)->export_for_template($PAGE->get_renderer('core'));
+
+        $this->assertCount(10, $data['plugins']);
+        $components = array_column($data['plugins'], 'component');
+        $this->assertSame(provider_settings::COMPONENT, $components[0]);
+        $this->assertSame(array_keys(suite_plugins::get_all()), array_slice($components, 1));
+
+        $provider = $data['plugins'][0];
+        $name = get_string('pluginname', 'aiprovider_datacurso');
+        $this->assertSame($name, $provider['name']);
+        $this->assertSame(get_string('plugindesc_provider', 'aiprovider_datacurso'), $provider['description']);
+        $this->assertSame('https://moodle.org/plugins/aiprovider_datacurso', $provider['url']);
+        $this->assertTrue($provider['installed']);
+        $this->assertFalse($provider['enabled']);
+        $this->assertTrue($provider['hassettings']);
+        $this->assertStringContainsString('/ai/provider/datacurso/admin/plugin_settings.php', $provider['settingsurl']);
+        $this->assertStringContainsString('component=aiprovider_datacurso', $provider['settingsurl']);
+        $this->assertTrue($provider['hastoggle']);
+        $this->assertSame(get_string('enableplugin', 'core_admin', $name), $provider['toggle']['label']);
+
+        // The switch follows the state of the AI providers page.
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        $data = plugin_list_page::create(tenant_resolver::NO_TENANT)->export_for_template($PAGE->get_renderer('core'));
+        $this->assertTrue($data['plugins'][0]['enabled']);
+        $this->assertTrue($data['plugins'][0]['toggle']['checked']);
+    }
+
+    /**
+     * On a tenant scope the provider row is the tenant switch: it carries the tenant, links to the tenant
+     * configuration page and, while the provider is disabled for the whole site, offers no switch and says why.
+     *
+     * Workplace: a tenant manager sees and switches only the provider of their own tenant.
+     */
+    public function test_the_provider_row_of_a_tenant_manager(): void {
+        global $PAGE;
+        $this->resetAfterTest();
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
+        $tenantid = (int) $tenants->create_tenant()->id;
+        $user = $this->getDataGenerator()->create_user();
+        $tenants->allocate_user((int) $user->id, $tenantid);
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:manageconfig', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $user->id, \context_system::instance());
+        $this->setUser($user);
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+
+        $provider = plugin_list_page::create($tenantid)->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+
+        $this->assertSame(provider_settings::COMPONENT, $provider['component']);
+        $this->assertTrue($provider['enabled']);
+        $this->assertTrue($provider['hastoggle']);
+        $this->assertContains(['name' => 'tenantid', 'value' => $tenantid], $provider['toggle']['dataattributes']);
+        $this->assertStringContainsString('/ai/provider/datacurso/admin/settings_tenant.php', $provider['settingsurl']);
+        $this->assertStringContainsString('tenantid=' . $tenantid, $provider['settingsurl']);
+
+        provider_status::set_tenant_enabled($tenantid, false);
+        $provider = plugin_list_page::create($tenantid)->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+        $this->assertFalse($provider['enabled']);
+        $this->assertTrue($provider['hastoggle']);
+
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 0);
+        provider_status::set_tenant_enabled($tenantid, true);
+        $provider = plugin_list_page::create($tenantid)->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+        $this->assertFalse($provider['enabled']);
+        $this->assertFalse($provider['hastoggle']);
+        $this->assertSame(get_string('provider_sitedisabled_note', 'aiprovider_datacurso'), $provider['statusnote']);
+
+        // The site scope is not theirs: no switch at all.
+        $provider = plugin_list_page::create(tenant_resolver::NO_TENANT)
+            ->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+        $this->assertFalse($provider['hastoggle']);
     }
 }

@@ -17,6 +17,8 @@
 namespace aiprovider_datacurso\external;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\provider_status;
 use aiprovider_datacurso\local\suite_plugins;
 use core_external\external_api;
 use core_external\external_function_parameters;
@@ -33,6 +35,15 @@ use core_external\external_value;
  * unless a site administrator names another one, or the site default (tenant 0). Only installed suite
  * plugins have a switch, so anything else is refused.
  *
+ * The provider itself (`aiprovider_datacurso`) also has a switch, first in the list, which acts on the same scope:
+ * - On the site scope (tenant 0) it changes the real state of the AI provider through the core API
+ *   (`\core\plugininfo\aiprovider::enable_plugin()`, as the Moodle AI providers page and core_admin_set_plugin_state
+ *   do) and, like that page, also needs `moodle/site:config`. A tenant manager never reaches this scope.
+ * - On a tenant scope it changes the tenant switch of the provider ({@see provider_status::set_tenant_enabled()}), the
+ *   same value the tenant configuration page saves, and answers the effective state of the tenant, which stays
+ *   disabled while the provider is disabled for the whole site.
+ * It is never stored as a suite plugin state.
+ *
  * @package    aiprovider_datacurso
  * @category   external
  * @copyright  2026 Datacurso
@@ -46,7 +57,7 @@ class set_plugin_enabled extends external_api {
      */
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
-            'component' => new external_value(PARAM_COMPONENT, 'Frankenstyle component name of the suite plugin'),
+            'component' => new external_value(PARAM_COMPONENT, 'Frankenstyle component name of the suite plugin or the provider'),
             'enabled' => new external_value(PARAM_BOOL, 'New state of the plugin'),
             'tenantid' => new external_value(
                 PARAM_INT,
@@ -59,14 +70,16 @@ class set_plugin_enabled extends external_api {
     }
 
     /**
-     * Enable or disable an installed suite plugin for a tenant or for the site default.
+     * Enable or disable an installed suite plugin, or the provider itself, for a tenant or for the site default.
      *
-     * @param string $component Frankenstyle component name of the suite plugin.
+     * @param string $component Frankenstyle component name of the suite plugin or the provider.
      * @param bool $enabled New state of the plugin.
      * @param int|null $tenantid Tenant to change, 0 for the site default, null for the tenant of the current user.
      * @return array{enabled: bool, tenantid: int} The saved state and the scope it was saved for.
-     * @throws \required_capability_exception When the user cannot change the provider configuration.
-     * @throws \moodle_exception When the scope is another tenant, or the component is not an installed suite plugin.
+     * @throws \required_capability_exception When the user cannot change the provider configuration, or, for the
+     *     provider on the site scope, lacks moodle/site:config.
+     * @throws \moodle_exception When the scope is another tenant, or the component is neither an installed suite plugin
+     *     nor the provider.
      */
     public static function execute(string $component, bool $enabled, ?int $tenantid = null): array {
         [
@@ -82,6 +95,10 @@ class set_plugin_enabled extends external_api {
         $context = \context_system::instance();
         self::validate_context($context);
         $tenantid = plugin_settings::require_manage_scope($tenantid);
+
+        if (provider_settings::is_provider($component)) {
+            return self::set_provider_enabled($enabled, $tenantid);
+        }
 
         $plugin = suite_plugins::get($component);
         if ($plugin === null) {
@@ -103,6 +120,32 @@ class set_plugin_enabled extends external_api {
             'enabled' => plugin_settings::is_enabled($component, $tenantid),
             'tenantid' => $tenantid,
         ];
+    }
+
+    /**
+     * Enable or disable the provider itself for a scope, queuing the notification core queues.
+     *
+     * @param bool $enabled New state of the provider.
+     * @param int $tenantid Scope the caller may manage: tenant 0 is the core provider, any other a tenant switch.
+     * @return array{enabled: bool, tenantid: int} The state after the change and the scope it was saved for.
+     * @throws \required_capability_exception On the site scope without moodle/site:config.
+     */
+    private static function set_provider_enabled(bool $enabled, int $tenantid): array {
+        $notify = true;
+        if (provider_settings::is_site_scope($tenantid)) {
+            $notify = provider_settings::set_enabled($enabled);
+            $state = provider_settings::is_enabled();
+        } else {
+            provider_status::set_tenant_enabled($tenantid, $enabled);
+            $state = provider_status::is_enabled($tenantid);
+        }
+        if ($notify) {
+            \core\notification::add(
+                get_string($enabled ? 'plugin_enabled' : 'plugin_disabled', 'core_admin', provider_settings::get_name()),
+                \core\notification::SUCCESS
+            );
+        }
+        return ['enabled' => $state, 'tenantid' => $tenantid];
     }
 
     /**

@@ -123,7 +123,7 @@ switch ($tab) {
         break;
 
     case 'pluginslist':
-        // Datacurso suite plugins with their install status and their state in the provider. On Moodle
+        // The provider and the Datacurso suite plugins with their install status and their state. On Moodle
         // Workplace the state is kept per tenant, as the rate limits are: a tenant administrator sees and
         // switches the state of their own tenant, and a site administrator also manages the site default,
         // which every tenant without its own value inherits.
@@ -157,13 +157,9 @@ switch ($tab) {
             );
         }
 
-        $page = new \aiprovider_datacurso\output\plugin_list_page(
-            \aiprovider_datacurso\local\suite_plugins::get_overview($scope),
-            $scope,
-            $scopenotice,
-            $scopeselector,
-            \aiprovider_datacurso\local\plugin_settings::can_manage_scope($scope)
-        );
+        // The first row is the provider itself, acting on the same scope: on the site scope its switch is the core
+        // AI provider; on a tenant scope it is the tenant switch of the provider.
+        $page = \aiprovider_datacurso\output\plugin_list_page::create($scope, $scopenotice, $scopeselector);
         echo $OUTPUT->render($page);
         break;
 }

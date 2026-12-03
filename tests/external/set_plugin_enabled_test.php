@@ -17,6 +17,9 @@
 namespace aiprovider_datacurso\external;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\provider_status;
+use aiprovider_datacurso\local\tenant_resolver;
 
 /**
  * Tests for the web service behind the "Enabled" switch of the plugins tab.
@@ -182,5 +185,181 @@ final class set_plugin_enabled_test extends \advanced_testcase {
             5,
             'plugin_enabled_local_forum_ai'
         ));
+    }
+
+    /**
+     * Create a tenant, or return null when the site has no tenancy.
+     *
+     * @return int|null
+     */
+    private function create_tenant(): ?int {
+        if (!tenant_resolver::is_tenancy_available()) {
+            return null;
+        }
+        return (int) $this->getDataGenerator()->get_plugin_generator('tool_tenant')->create_tenant()->id;
+    }
+
+    /**
+     * Create a user who manages the provider (manageconfig, no moodle/site:config), in a tenant when tenancy exists.
+     *
+     * @param int|null $tenantid Tenant to put the user in; null leaves the default.
+     * @return \stdClass
+     */
+    private function create_tenant_manager(?int $tenantid = null): \stdClass {
+        $user = $this->getDataGenerator()->create_user();
+        if ($tenantid !== null) {
+            $this->getDataGenerator()->get_plugin_generator('tool_tenant')->allocate_user((int) $user->id, $tenantid);
+        }
+        $roleid = $this->getDataGenerator()->create_role();
+        assign_capability('aiprovider/datacurso:manageconfig', CAP_ALLOW, $roleid, \context_system::instance());
+        role_assign($roleid, $user->id, \context_system::instance());
+        return $user;
+    }
+
+    /**
+     * The provider is disabled on a fresh site, like any other AI provider, and nothing of this plugin enables it.
+     */
+    public function test_the_provider_is_disabled_on_a_fresh_site(): void {
+        $this->resetAfterTest();
+
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+        $this->assertFalse(provider_settings::is_enabled());
+        $this->assertArrayNotHasKey('datacurso', \core\plugininfo\aiprovider::get_enabled_plugins());
+    }
+
+    /**
+     * On the site scope the switch of the provider changes its real state through the core API, the one of the AI
+     * providers page.
+     */
+    public function test_execute_toggles_the_provider_through_core_on_the_site_scope(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, true, tenant_resolver::NO_TENANT);
+        $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
+
+        $this->assertTrue($result['enabled']);
+        $this->assertSame(tenant_resolver::NO_TENANT, $result['tenantid']);
+        $this->assertTrue(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+        $this->assertArrayHasKey('datacurso', \core\plugininfo\aiprovider::get_enabled_plugins());
+        // Core logs the change; the provider is never stored as a suite plugin.
+        $this->assertTrue($DB->record_exists('config_log', ['plugin' => 'aiprovider_datacurso', 'name' => 'enabled']));
+        $this->assertFalse(get_config('aiprovider_datacurso', 'plugin_enabled_aiprovider_datacurso'));
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, false, tenant_resolver::NO_TENANT);
+        $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
+
+        $this->assertFalse($result['enabled']);
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+
+        $name = get_string('pluginname', 'aiprovider_datacurso');
+        $notifications = \core\notification::fetch();
+        $this->assertCount(2, $notifications);
+        $this->assertStringContainsString(get_string('plugin_enabled', 'core_admin', $name), $notifications[0]->get_message());
+        $this->assertStringContainsString(get_string('plugin_disabled', 'core_admin', $name), $notifications[1]->get_message());
+    }
+
+    /**
+     * A user who manages the provider but not the site configuration can never switch the core provider: on
+     * Workplace the site scope is refused to them, and without tenancy moodle/site:config is required.
+     */
+    public function test_execute_refuses_the_core_provider_to_a_tenant_manager(): void {
+        $this->resetAfterTest();
+        $this->setUser($this->create_tenant_manager($this->create_tenant()));
+
+        try {
+            set_plugin_enabled::execute(provider_settings::COMPONENT, true, tenant_resolver::NO_TENANT);
+            $this->fail('The core provider must not be switched without moodle/site:config.');
+        } catch (\moodle_exception $e) {
+            if (tenant_resolver::is_tenancy_available()) {
+                $this->assertSame('nopermissions', $e->errorcode);
+            } else {
+                $this->assertInstanceOf(\required_capability_exception::class, $e);
+            }
+        }
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+    }
+
+    /**
+     * A tenant manager switches the provider for their own tenant only: the tenant switch the tenant configuration
+     * page saves; the core provider and the other tenants keep their state.
+     */
+    public function test_execute_tenant_manager_toggles_only_their_tenant_switch(): void {
+        global $DB;
+        $this->resetAfterTest();
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        $tenanta = $this->create_tenant();
+        $tenantb = $this->create_tenant();
+        $this->setUser($this->create_tenant_manager($tenanta));
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, false);
+        $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
+
+        $this->assertFalse($result['enabled']);
+        $this->assertSame($tenanta, $result['tenantid']);
+        $this->assertTrue(provider_status::is_tenant_disabled($tenanta));
+        $this->assertFalse(provider_status::is_tenant_disabled($tenantb));
+        $this->assertTrue(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+        $this->assertFalse(get_config('aiprovider_datacurso', 'plugin_enabled_aiprovider_datacurso'));
+        $this->assertTrue($DB->record_exists('config_log', [
+            'plugin' => 'aiprovider_datacurso',
+            'name' => plugin_settings::tenant_log_name(provider_status::CONFIG_NAME, $tenanta),
+        ]));
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, true, $tenanta);
+        $this->assertTrue($result['enabled']);
+        $this->assertFalse(provider_status::is_tenant_disabled($tenanta));
+
+        try {
+            set_plugin_enabled::execute(provider_settings::COMPONENT, false, $tenantb);
+            $this->fail('Another tenant must be refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+        $this->assertFalse(provider_status::is_tenant_disabled($tenantb));
+        $this->assertTrue(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+    }
+
+    /**
+     * A site administrator acting on a tenant (scope selector) switches that tenant only, never the core provider.
+     */
+    public function test_execute_site_admin_on_a_tenant_scope_toggles_that_tenant(): void {
+        $this->resetAfterTest();
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $this->setAdminUser();
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        $tenantid = $this->create_tenant();
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, false, $tenantid);
+
+        $this->assertFalse($result['enabled']);
+        $this->assertTrue(provider_status::is_tenant_disabled($tenantid));
+        $this->assertTrue(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
+    }
+
+    /**
+     * While the provider is disabled for the whole site, the tenant switch is still saved but the answer is the
+     * effective state (provider_status::is_enabled()), which stays disabled.
+     */
+    public function test_execute_on_a_tenant_answers_disabled_while_the_site_is_disabled(): void {
+        $this->resetAfterTest();
+        if (!tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $tenantid = $this->create_tenant();
+        $this->setUser($this->create_tenant_manager($tenantid));
+        provider_status::set_tenant_enabled($tenantid, false);
+
+        $result = set_plugin_enabled::execute(provider_settings::COMPONENT, true);
+
+        $this->assertFalse($result['enabled']);
+        $this->assertFalse(provider_status::is_tenant_disabled($tenantid));
+        $this->assertFalse(\core\plugininfo\aiprovider::is_plugin_enabled('datacurso'));
     }
 }

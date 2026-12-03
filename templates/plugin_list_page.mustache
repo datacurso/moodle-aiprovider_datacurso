@@ -17,8 +17,8 @@
 {{!
     @template aiprovider_datacurso/plugin_list_page
 
-    Table of the Datacurso suite plugins in the plugins tab of the provider reports: name, description,
-    whether the plugin is installed, a switch that enables or disables it in the provider (installed
+    Table of the provider itself (first row) and the Datacurso suite plugins in the plugins tab of the provider
+    reports: name, description, whether the plugin is installed, a switch that enables or disables it in the provider (installed
     plugins only), a link to its settings page in the provider (for every installed plugin)
     and an icon link to its page on moodle.org. The switch follows the core AI "Actions" tables.
 
@@ -38,7 +38,7 @@
     * hasplugins bool - True when there is at least one plugin to list.
     * scopenotice string - Which scope the switches change (Moodle Workplace); empty for none.
     * scopeselector string - Rendered selector of the scope for site administrators; empty for none.
-    * plugins array - One entry per suite plugin, each with:
+    * plugins array - One entry for the provider and one per suite plugin, each with:
         * component string - Frankenstyle component name.
         * name string - Display name of the plugin.
         * description string - Short description of the plugin.
@@ -48,6 +48,8 @@
         * enabled bool - Whether the plugin is enabled in the provider.
         * hastoggle bool - Whether to show the switch (installed plugins, for users who may manage them).
         * toggle object - Context of the core/toggle switch; present when hastoggle is true.
+        * statusnote string - Why the row has no switch (the provider of a tenant while it is disabled for the whole
+          site); empty for none.
         * hassettings bool - Whether to show the settings link (installed plugins).
         * settingsurl string - Settings page of the plugin in the provider; empty when hassettings is false.
 
@@ -66,6 +68,7 @@
                 "installed": true,
                 "enabled": true,
                 "hastoggle": true,
+                "statusnote": "",
                 "toggle": {
                     "id": "aiprovider_datacurso-plugin-toggle-local_jedomi",
                     "checked": true,
@@ -103,6 +106,7 @@
                 "installed": false,
                 "enabled": true,
                 "hastoggle": false,
+                "statusnote": "",
                 "hassettings": false,
                 "settingsurl": ""
             }
@@ -134,7 +138,10 @@
                 <td>{{#installed}}{{#str}}yes, core{{/str}}{{/installed}}{{^installed}}{{#str}}no, core{{/str}}{{/installed}}</td>
                 <td>
                     {{#hastoggle}}{{#toggle}}{{> core/toggle }}{{/toggle}}{{/hastoggle}}
-                    {{^hastoggle}}-{{/hastoggle}}
+                    {{^hastoggle}}
+                        {{#statusnote}}<span class="text-muted">{{statusnote}}</span>{{/statusnote}}
+                        {{^statusnote}}-{{/statusnote}}
+                    {{/hastoggle}}
                 </td>
                 <td>
                     {{#hassettings}}<a href="{{settingsurl}}">{{#str}}pluginsettings, aiprovider_datacurso{{/str}}</a>{{/hassettings}}

@@ -16,16 +16,20 @@
 
 namespace aiprovider_datacurso\output;
 
+use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\suite_plugins;
 use core\output\single_select;
 use renderable;
 use templatable;
 use renderer_base;
 
 /**
- * Plugins tab of the provider reports: the Datacurso suite plugins with their state.
+ * Plugins tab of the provider reports: the provider itself and the Datacurso suite plugins with their state.
  *
- * Provides the context for the aiprovider_datacurso/plugin_list_page template. The rows come from
- * \aiprovider_datacurso\local\suite_plugins::get_overview() for one scope: a tenant, or the site default.
+ * Provides the context for the aiprovider_datacurso/plugin_list_page template. The first row is the provider
+ * ({@see provider_settings::get_overview_row()}) and the others come from {@see suite_plugins::get_overview()}, all for
+ * one scope: a tenant, or the site default.
  * On Moodle Workplace the page also says which scope the switches change and, for site administrators,
  * offers a selector to move between the site default and their tenant.
  *
@@ -39,7 +43,7 @@ class plugin_list_page implements renderable, templatable {
      * Rows of the table.
      *
      * @var array<int|string, array{component: string, name: string, description: string, url: string, installed: bool,
-     *     enabled: bool, hassettings: bool, settingsurl: string}>
+     *     enabled: bool, hassettings: bool, settingsurl: string, canswitch?: bool, statusnote?: string}>
      */
     private array $plugins;
 
@@ -79,12 +83,31 @@ class plugin_list_page implements renderable, templatable {
     }
 
     /**
+     * The tab for one scope: the provider first, then the suite plugins, with the switches the current user may use.
+     *
+     * @param int $tenantid Scope: a tenant id, or tenant_resolver::NO_TENANT for the site default.
+     * @param string $scopenotice Notice that says which scope the switches change; empty for none.
+     * @param single_select|null $scopeselector Selector of the scope, or null when there is no choice.
+     * @return self
+     */
+    public static function create(int $tenantid, string $scopenotice = '', ?single_select $scopeselector = null): self {
+        return new self(
+            array_merge([provider_settings::get_overview_row($tenantid)], suite_plugins::get_overview($tenantid)),
+            $tenantid,
+            $scopenotice,
+            $scopeselector,
+            plugin_settings::can_manage_scope($tenantid)
+        );
+    }
+
+    /**
      * Export data for the Mustache template.
      *
      * Each row gains `linktitle`, the accessible name of the moodle.org link, and, for installed plugins
      * when the user may manage them, `toggle`: the context of the core/toggle switch that enables or
      * disables the plugin from the tab. The switch label follows the state ("Enable X" / "Disable X") as in
-     * the core AI tables, and the switch carries the scope it changes.
+     * the core AI tables, and the switch carries the scope it changes. A row with `canswitch` false (the provider
+     * when its switch cannot be used here) gets no switch, and its `statusnote`, if any, is shown instead.
      *
      * @param renderer_base $output The renderer instance.
      * @return array{plugins: array, hasplugins: bool, scopenotice: string, scopeselector: string} Template data.
@@ -93,7 +116,8 @@ class plugin_list_page implements renderable, templatable {
         $plugins = [];
         foreach (array_values($this->plugins) as $row) {
             $row['linktitle'] = get_string('pluginlink_title', 'aiprovider_datacurso', $row['name']);
-            $row['hastoggle'] = $row['installed'] && $this->canmanage;
+            $row['hastoggle'] = $row['installed'] && $this->canmanage && ($row['canswitch'] ?? true);
+            $row['statusnote'] = $row['statusnote'] ?? '';
             if ($row['hastoggle']) {
                 $row['toggle'] = self::toggle_context($row['component'], $row['name'], $row['enabled'], $this->tenantid);
             }

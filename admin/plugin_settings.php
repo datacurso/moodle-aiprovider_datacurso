@@ -16,12 +16,14 @@
 
 /**
  * Settings of one Datacurso suite plugin: "Enabled", its credit limit and request limit, and the fields of the
- * plugin's extension.
+ * plugin's extension; or of the provider itself (component aiprovider_datacurso): the site credit limit of its own
+ * text and image actions.
  *
  * On Moodle Workplace "Enabled" and both limits are kept per tenant: a tenant administrator edits their own tenant,
  * and a site administrator edits the site default (tenantid=0), which every tenant without values of its own
  * inherits, or any tenant. The fields of the plugin's extension are kept per site, so they are only offered on the
- * site default.
+ * site default. The provider page is the site scope only: a tenant scope is sent to the tenant configuration page of
+ * that tenant, where its license key, switch and limit of the provider's own actions live.
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -31,6 +33,7 @@
 
 use aiprovider_datacurso\form\plugin_settings_form;
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\suite_plugins;
 use aiprovider_datacurso\local\tenant_resolver;
 
@@ -44,7 +47,12 @@ require_login();
 $tenantid = plugin_settings::require_manage_scope($tenantparam);
 plugin_settings_form::require_suite_plugin($component);
 
-$pluginname = get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso');
+// The provider of a tenant is configured on the tenant configuration page of that tenant.
+if (provider_settings::is_provider($component) && !provider_settings::is_site_scope($tenantid)) {
+    redirect(provider_settings::settings_url($tenantid));
+}
+
+$pluginname = suite_plugins::get_display_name($component);
 $listparams = ['tab' => 'pluginslist'];
 $urlparams = ['component' => $component];
 if (tenant_resolver::is_tenancy_available() && is_siteadmin()) {

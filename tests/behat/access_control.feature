@@ -41,6 +41,28 @@ Feature: Restricted access to the reports page
     And I press "Save changes"
     Then I should see "Changes saved"
 
+  Scenario: A tenant manager opening the provider page of the plugins list is sent to their tenant configuration page
+    Given the following "permission overrides" exist:
+      | capability                         | permission | role    | contextlevel | reference |
+      | aiprovider/datacurso:manageconfig  | Allow      | manager | System       |           |
+    And I log in as "manager"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    Then I should see "Credit limit"
+    And I should see "License key"
+
+  Scenario: A tenant manager cannot open the site provider page of the plugins list
+    Given the following "permission overrides" exist:
+      | capability                         | permission | role    | contextlevel | reference |
+      | aiprovider/datacurso:manageconfig  | Allow      | manager | System       |           |
+    And I log in as "manager"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso&tenantid=0"
+    Then I should see "Sorry, but you do not currently have permissions to do that"
+
+  Scenario: A user with only the view-reports permission cannot open the settings page of the provider
+    Given I log in as "manager"
+    When I visit "/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso"
+    Then I should see "Sorry, but you do not currently have permissions to do that"
+
   Scenario: A user without the permission is denied the reports page
     Given I log in as "teacher"
     When I try to open the Datacurso AI provider reports page directly

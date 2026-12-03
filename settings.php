@@ -35,7 +35,9 @@ if ($hassiteconfig) {
         true
     );
 
-    // Keep plugin settings page visible and redirect provider config to tenant-aware UI.
+    // Build full settings only when the selected settings page is rendered. The page holds only the license key and,
+    // on Moodle Workplace, the link to the tenant configuration page: the provider's credit limit and its enabled switch
+    // live on its entry of the plugins list (site scope) and on the tenant configuration page (tenants).
     if ($ADMIN->fulltree) {
         $settings->add(new admin_setting_heading(
             'aiprovider_datacurso/configlink',
@@ -47,28 +49,7 @@ if ($hassiteconfig) {
         ));
 
         // License key.
-        $licensekey = new admin_setting_configpasswordunmask(
-            'aiprovider_datacurso/licensekey',
-            new lang_string('licensekey', 'aiprovider_datacurso'),
-            new lang_string('licensekey_desc', 'aiprovider_datacurso'),
-            ''
-        );
-        // The licence decides which region serves this site, and it is the only thing that does.
-        // Saving a new one drops the region resolved for the old one, so the next request resolves
-        // it again instead of answering for a licence that is no longer in force.
-        $licensekey->set_updatedcallback(
-            'aiprovider_datacurso\local\license_region::forget'
-        );
-        $settings->add($licensekey);
-
-        // The limits of each suite plugin live on its own settings page (plugins list).
-        $settings->add(new admin_setting_description(
-            'aiprovider_datacurso/ratelimits_moved',
-            new lang_string('ratelimits_heading', 'aiprovider_datacurso'),
-            new lang_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
-                'url' => (new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
-            ])
-        ));
+        $settings->add(\aiprovider_datacurso\local\provider_settings::create_license_key_setting());
     }
 
     $ADMIN->add('reports', new admin_externalpage(

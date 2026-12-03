@@ -15,13 +15,11 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Admin report sections for Datacurso AI Provider plugin.
+ * Tenant configuration page of the Datacurso AI Provider: the tenant switch of the provider, the tenant license key and
+ * the credit limit of the provider's own text and image actions.
  *
- * This file manages the main administrative report sections of the
- * Datacurso AI Provider plugin. It renders tabs for:
- * - AI consumption history
- * - General usage report
- * - Installed plugins list
+ * It edits the tenant of the current user or, for a site administrator, the tenant named by `tenantid` (the provider
+ * row of a tenant scope in the plugins list links here with it).
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -31,16 +29,33 @@
 
 require_once(__DIR__ . '/../../../../config.php');
 
+use aiprovider_datacurso\form\settings_tenant_form;
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\tenant_resolver;
+
+// Tenant to edit: on Moodle Workplace a site administrator may name one (the provider row of a tenant scope in the
+// plugins list does); anyone else edits their own tenant.
+$tenantparam = optional_param('tenantid', null, PARAM_INT);
+
 require_login();
 
 $context = context_system::instance();
-// AIP-SEC-003: viewing the reports is not enough to change the configuration.
-\aiprovider_datacurso\form\settings_tenant_form::require_manage_capability();
+// AIP-SEC-003: viewing the reports is not enough to change the configuration, and a tenant administrator only edits
+// their own tenant.
+$tenantid = settings_tenant_form::resolve_scope($tenantparam);
+
+// On Moodle Workplace the site scope is not a tenant: the provider of the site is configured on its own page.
+if (tenant_resolver::is_tenancy_available() && provider_settings::is_site_scope($tenantid)) {
+    redirect(provider_settings::settings_url($tenantid));
+}
 
 global $PAGE, $OUTPUT;
 
 // Page setup.
-$url = new moodle_url('/ai/provider/datacurso/admin/settings_tenant.php');
+$url = new moodle_url(
+    '/ai/provider/datacurso/admin/settings_tenant.php',
+    $tenantparam === null ? [] : ['tenantid' => $tenantid]
+);
 $PAGE->set_url($url);
 $PAGE->set_context($context);
 $PAGE->set_pagelayout('admin');
@@ -48,7 +63,7 @@ $PAGE->set_title(get_string('link_provider_config', 'aiprovider_datacurso'));
 $PAGE->set_heading(get_string('pluginname', 'aiprovider_datacurso'));
 
 // Form.
-$form = new \aiprovider_datacurso\form\settings_tenant_form();
+$form = new settings_tenant_form($url, ['tenantid' => $tenantid]);
 
 // Cancel.
 if ($form->is_cancelled()) {
@@ -57,9 +72,9 @@ if ($form->is_cancelled()) {
     );
 }
 
-// Submit. The form saves for the tenant of the current user and checks the capability again.
+// Submit. The form saves for the tenant edited and checks the capability and the scope again.
 if ($data = $form->get_data()) {
-    \aiprovider_datacurso\form\settings_tenant_form::save($data);
+    settings_tenant_form::save($data, $tenantid);
 
     redirect(
         $url,
@@ -73,5 +88,12 @@ if ($data = $form->get_data()) {
 $form->set_data_for_dynamic_submission();
 
 echo $OUTPUT->header();
+// A site administrator acting on a tenant is told which tenant the page changes.
+if (tenant_resolver::is_tenancy_available() && $tenantparam !== null) {
+    echo $OUTPUT->notification(
+        \aiprovider_datacurso\local\plugin_settings::describe_scope($tenantid),
+        \core\output\notification::NOTIFY_INFO
+    );
+}
 $form->display();
 echo $OUTPUT->footer();

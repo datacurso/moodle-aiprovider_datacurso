@@ -21,7 +21,6 @@ use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\provider_status;
 use aiprovider_datacurso\local\tenant_config;
-use aiprovider_datacurso\local\tenant_resolver;
 
 defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/formslib.php');
@@ -31,6 +30,10 @@ require_once($CFG->libdir . '/formslib.php');
  *
  * This form replaces settings.php UI and will later persist data
  * to mdl_aiprovider_datacurso_tenant_config instead of mdl_config_plugins.
+ *
+ * It edits one tenant: the tenant of the current user, or, for a site administrator, the tenant named in the custom
+ * data `tenantid` (the provider row of a tenant scope in the plugins list links here with it). A tenant administrator
+ * only ever edits their own tenant ({@see plugin_settings::require_manage_scope()}).
  *
  * @package    aiprovider_datacurso
  * @copyright  2025 Industria Elearning
@@ -64,7 +67,7 @@ class settings_tenant_form extends \moodleform {
             get_string('licensekey', 'aiprovider_datacurso')
         );
         $mform->addHelpButton('licensekey', 'licensekey', 'aiprovider_datacurso');
-        if (self::hides_site_licence()) {
+        if (self::hides_site_licence($this->get_tenantid())) {
             $mform->addElement(
                 'static',
                 'licensekey_usessitelicence',
@@ -183,20 +186,28 @@ class settings_tenant_form extends \moodleform {
     }
 
     /**
+     * Tenant the form edits: the one named in the custom data, or the tenant of the current user.
+     *
+     * @return int
+     */
+    private function get_tenantid(): int {
+        $tenantid = $this->_customdata['tenantid'] ?? null;
+        return plugin_settings::resolve_tenant($tenantid === null ? null : (int) $tenantid);
+    }
+
+    /**
      * Initial data population (tenant-aware).
      */
     protected function get_initial_data(): \stdClass {
-        global $USER;
-
         $data = new \stdClass();
 
-        $tenantid = \aiprovider_datacurso\local\tenant_resolver::get_tenant_id((int) $USER->id);
+        $tenantid = $this->get_tenantid();
 
         $data->{provider_status::CONFIG_NAME} = provider_status::is_tenant_disabled($tenantid) ? 0 : 1;
 
         // The site licence key is never sent to a user who may not see the site configuration:
         // a tenant without a key of its own gets an empty field and keeps using the site licence.
-        $data->licensekey = self::hides_site_licence()
+        $data->licensekey = self::hides_site_licence($tenantid)
             ? ''
             : \aiprovider_datacurso\local\tenant_config::get(
                 'aiprovider_datacurso',
@@ -231,18 +242,16 @@ class settings_tenant_form extends \moodleform {
     /**
      * Whether the licence key field must hide the site licence key from the current user.
      *
-     * True when the tenant of the user has no licence key of its own, so the field would
+     * True when the tenant edited has no licence key of its own, so the field would
      * otherwise show the site key, and the user may not see the site configuration.
      *
+     * @param int $tenantid Tenant the form edits.
      * @return bool
      */
-    private static function hides_site_licence(): bool {
-        global $USER;
-
+    private static function hides_site_licence(int $tenantid): bool {
         if (has_capability('moodle/site:config', \context_system::instance())) {
             return false;
         }
-        $tenantid = tenant_resolver::get_tenant_id((int) $USER->id);
         return tenant_config::get_stored('aiprovider_datacurso', $tenantid, 'licensekey') === null;
     }
 
@@ -257,21 +266,34 @@ class settings_tenant_form extends \moodleform {
     }
 
     /**
-     * Save the submitted configuration for the tenant of the current user.
+     * Stop unless the current user may edit a tenant here, and return that tenant.
      *
-     * The capability is checked here as well as on the page, so the write path is guarded on its own.
-     * The values go to the tenant of the current user only: nobody changes another tenant from here.
+     * Without a tenant the tenant of the current user is edited. Only a site administrator may name another tenant.
+     *
+     * @param int|null $tenantid Tenant asked for, or null for the tenant of the current user.
+     * @return int Tenant to edit.
+     * @throws \required_capability_exception When the user may not change the configuration.
+     * @throws \moodle_exception When the tenant is another one and the user is not a site administrator.
+     */
+    public static function resolve_scope(?int $tenantid = null): int {
+        return plugin_settings::require_manage_scope($tenantid);
+    }
+
+    /**
+     * Save the submitted configuration for a tenant: the tenant of the current user unless a site administrator
+     * names another one.
+     *
+     * The capability and the scope are checked here as well as on the page, so the write path is guarded on its own.
+     * A tenant administrator only changes their own tenant.
      *
      * @param \stdClass $data Submitted form data.
+     * @param int|null $tenantid Tenant to save for, or null for the tenant of the current user.
      * @return int Tenant the configuration was saved for.
      * @throws \required_capability_exception When the user may not change the configuration.
+     * @throws \moodle_exception When the tenant is another one and the user is not a site administrator.
      */
-    public static function save(\stdClass $data): int {
-        global $USER;
-
-        self::require_manage_capability();
-
-        $tenantid = tenant_resolver::get_tenant_id((int) $USER->id);
+    public static function save(\stdClass $data, ?int $tenantid = null): int {
+        $tenantid = self::resolve_scope($tenantid);
         $previouslicence = tenant_config::get_stored('aiprovider_datacurso', $tenantid, 'licensekey');
 
         $values = clone $data;
