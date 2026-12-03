@@ -23,9 +23,10 @@ namespace aiprovider_datacurso\local;
  * state. On Moodle 5.x its state is the one of its provider instances on the AI providers page: it is enabled when an
  * enabled Datacurso instance exists ({@see limit_settings::get_provider_instance()}), and it is switched through the
  * core manager (`\core_ai\manager::enable_provider_instance()` / `disable_provider_instance()`), with
- * `moodle/site:config`, as core_ai\external\set_provider_status does. Its settings (license key and the limits of its
- * own text and image actions) live in the instance form (`/ai/configure.php?id=<instance>`), which is where its
- * settings link points.
+ * `moodle/site:config`, as core_ai\external\set_provider_status does. As on the 4.5 line, its settings link opens
+ * its own settings page (`admin/plugin_settings.php?component=aiprovider_datacurso`), which holds only the credit
+ * limit of its own text and image actions; the license key stays in the instance form
+ * (`/ai/configure.php?id=<instance>`, {@see self::get_instance_url()}), linked from that page.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -116,28 +117,38 @@ class provider_settings {
     }
 
     /**
-     * Where the settings of the provider are: the form of its first instance, which returns to the plugins list after
-     * saving or cancelling, or the AI providers page when there is none.
+     * Where the settings of the provider are: its own settings page, with the credit limit of its own text and image
+     * actions, as on the 4.5 line.
      *
      * @return \moodle_url
      */
     public static function get_settings_url(): \moodle_url {
+        return new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => self::COMPONENT]);
+    }
+
+    /**
+     * Where the license key of the provider is: the form of its first instance, which returns to the settings page of
+     * the provider after saving or cancelling, or the AI providers page when there is none.
+     *
+     * @return \moodle_url
+     */
+    public static function get_instance_url(): \moodle_url {
         $instance = limit_settings::get_first_provider_instance();
         if ($instance === null) {
             return new \moodle_url('/admin/settings.php', ['section' => 'aiprovider']);
         }
-        $returnurl = new \moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']);
         return new \moodle_url('/ai/configure.php', [
             'id' => $instance->id,
-            'returnurl' => $returnurl->out_as_local_url(false),
+            'returnurl' => self::get_settings_url()->out_as_local_url(false),
         ]);
     }
 
     /**
      * Row of the provider in the plugins list: always installed, with its real state and its settings link.
      *
-     * The switch is only offered when an instance exists (`toggleable`); without one there is nothing to enable,
-     * and the settings link leads to the AI providers page, where the instance is created.
+     * The switch is only offered when an instance exists (`toggleable`); without one there is nothing to enable.
+     * The settings link always opens the settings page of the provider, which points to the AI providers page when
+     * there is no enabled instance to keep the limit in.
      *
      * @return array{component: string, name: string, description: string, url: string, installed: bool,
      *     enabled: bool, toggleable: bool, hassettings: bool, settingsurl: string}

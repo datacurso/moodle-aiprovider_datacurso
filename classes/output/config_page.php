@@ -24,8 +24,8 @@ use templatable;
 /**
  * Configuration tab of the provider reports: where each setting lives, and whether the provider is enabled.
  *
- * It holds no form. The license key and the limits of the provider's own actions are in the provider instance form,
- * which the tab opens in a new browser tab; the limits of each plugin are on its own settings page (plugins list).
+ * It holds no form. The license key is in the provider instance form, which the tab opens in a new browser tab; the
+ * limits of each plugin and of the provider's own actions are on their own settings pages (plugins list).
  * The provider is enabled when an enabled Datacurso instance exists. Provides the context for the
  * aiprovider_datacurso/config_page template.
  *

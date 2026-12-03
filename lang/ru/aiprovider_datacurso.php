@@ -69,7 +69,7 @@ $string['chart_tokens_by_month'] = 'Количество потребленны�
 $string['chart_user_consumption'] = 'Credits consumed by user per service';
 $string['config_heading'] = 'Конфигурация';
 $string['config_open_settings'] = 'Открыть настройки провайдера';
-$string['config_provider_desc'] = 'Лицензионный ключ и лимиты собственных текстовых и графических действий провайдера настраиваются на странице настроек провайдера в Moodle.';
+$string['config_provider_desc'] = 'Лицензионный ключ настраивается в экземпляре провайдера в Moodle; лимит кредитов собственных текстовых и графических действий провайдера настраивается на его странице настроек в списке плагинов.';
 $string['config_provider_disabled'] = 'Провайдер ИИ Datacurso отключён. Одного лицензионного ключа недостаточно: администратор должен включить провайдера в <a href="{$a->url}">Администрирование сайта > ИИ > Провайдеры ИИ</a>.';
 $string['config_provider_enabled'] = 'Провайдер ИИ Datacurso включён.';
 $string['connection'] = 'Настройки подключения';
@@ -208,7 +208,7 @@ $string['plugindesc_dttutor'] = 'Общение с ИИ-тьютором вну�
 $string['plugindesc_forum_ai'] = 'Расширение форумов с помощью анализа на основе ИИ для автоматического создания резюме.';
 $string['plugindesc_jedomi'] = 'ИИ-ассистент для пользователей Moodle с чатом, инструментами и запланированными агентами.';
 $string['plugindesc_lifestory'] = 'Отчет и анализ академического прогресса студента на основе ИИ.';
-$string['plugindesc_provider'] = 'Подключает Moodle к сервисам ИИ Datacurso. Его ссылка настроек открывает его экземпляр провайдера с ключом лицензии и лимитом кредитов для его собственных действий с текстом и изображениями.';
+$string['plugindesc_provider'] = 'Подключает Moodle к сервисам ИИ Datacurso. Здесь задаётся лимит кредитов для его собственных действий с текстом и изображениями; ключ лицензии задаётся в его экземпляре провайдера.';
 $string['plugindesc_smartrules'] = 'Создание автоматизированных активностей на основе предыдущих условий студентов.';
 $string['plugindesc_socialcert'] = 'Автоматическое создание персонализированных сертификатов при завершении курса.';
 $string['plugindisabled'] = '{$a} не включён на этом сайте. Обратитесь к администратору сайта.';
@@ -232,6 +232,8 @@ $string['pluginsettings_enabled'] = 'Включён';
 $string['pluginsettings_enabled_desc'] = 'Если отключить, плагин перестанет предоставлять свои функции на этом сайте.';
 $string['pluginsettings_extension_heading'] = 'Настройки {$a}';
 $string['pluginsettings_noinstance'] = 'Лимиты хранятся в экземпляре провайдера Datacurso, и ни один не включён. Включите или создайте его в разделе <a href="{$a->url}">Администрирование сайта > ИИ > Провайдеры ИИ</a>, чтобы задать лимиты; параметр «Включено» по-прежнему можно сохранить здесь.';
+$string['pluginsettings_provider_licensekey'] = 'The license key of the provider is not set here: it is set in the <a href="{$a->url}">Datacurso provider instance</a>.';
+$string['pluginsettings_provider_noinstance'] = 'The credit limit is kept in the Datacurso provider instance, and there is none enabled. Enable or create it in <a href="{$a->url}">Site administration > AI > AI providers</a> to set the limit.';
 $string['pluginsettings_requestlimit_desc'] = 'Считается в Moodle перед отправкой каждого запроса, поэтому одновременные запросы одного пользователя не могут его превысить. Учитывается каждый запрос, даже тот, который потом завершился ошибкой. Если включены оба лимита, запрос блокирует тот, что достигнут первым.';
 $string['pluginsettings_requestlimit_heading'] = 'Лимит запросов';
 $string['pluginsettings_saved'] = 'Настройки {$a} сохранены.';
@@ -280,6 +282,7 @@ $string['privacy:metadata:datacurso_shop'] = 'Магазин Datacurso (shop.dat
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'Лицензионный ключ сайта, отправляемый в качестве заголовка запроса для аутентификации сайта.';
 $string['provider_noinstance'] = 'На сайте ещё нет экземпляра провайдера ИИ Datacurso. Создайте его в разделе Администрирование сайта > ИИ > Провайдеры ИИ.';
 $string['providerlimits_heading'] = 'Лимиты собственных действий провайдера';
+$string['providerlimits_moved_desc'] = 'The credit limit of the provider\'s own text and image actions is configured on <a href="{$a->url}">its settings page</a>.';
 $string['ratelimit_creditperaction'] = 'Credits per action';
 $string['ratelimit_creditperaction_desc'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
 $string['ratelimit_creditperaction_help'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
@@ -293,7 +296,7 @@ $string['ratelimit_window_help'] = 'Select the duration and unit for the rate li
 $string['ratelimit_window_unit'] = 'Единица окна';
 $string['ratelimit_window_value'] = 'Значение окна';
 $string['ratelimits_heading'] = 'Лимиты по плагинам';
-$string['ratelimits_moved_desc'] = 'Лимиты каждого плагина Datacurso настраиваются на его собственной странице настроек, из <a href="{$a->url}">списка плагинов</a>. Ниже находятся лимиты собственных текстовых и графических действий провайдера.';
+$string['ratelimits_moved_desc'] = 'Лимиты каждого плагина Datacurso настраиваются на его собственной странице настроек, из <a href="{$a->url}">списка плагинов</a>.';
 $string['read_context_course'] = 'Чтение контекста для создания курса с ИИ';
 $string['read_context_course_model'] = 'Загрузка академической модели для создания курса с ИИ';
 $string['read_jedomi_file'] = 'Обработать файл или изображение с помощью Jedomi';

@@ -173,7 +173,7 @@ final class plugin_list_page_test extends \advanced_testcase {
 
     /**
      * The tab lists the provider first, always installed, followed by the nine suite plugins. Without a Datacurso
-     * instance it is disabled, has no switch and its settings link leads to the AI providers page.
+     * instance it is disabled and has no switch; its settings link opens its own settings page, as on the 4.5 line.
      */
     public function test_the_provider_is_the_first_row(): void {
         global $PAGE;
@@ -195,8 +195,8 @@ final class plugin_list_page_test extends \advanced_testcase {
         $this->assertTrue($provider['installed']);
         $this->assertFalse($provider['enabled']);
         $this->assertTrue($provider['hassettings']);
-        $providersurl = new \moodle_url('/admin/settings.php', ['section' => 'aiprovider']);
-        $this->assertSame($providersurl->out(false), $provider['settingsurl']);
+        $settingsurl = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => 'aiprovider_datacurso']);
+        $this->assertSame($settingsurl->out(false), $provider['settingsurl']);
         $this->assertFalse($provider['hastoggle']);
         $this->assertArrayNotHasKey('toggle', $provider);
         $this->assertArrayNotHasKey('toggleable', $provider);
@@ -204,7 +204,7 @@ final class plugin_list_page_test extends \advanced_testcase {
 
     /**
      * With a Datacurso instance the provider row has a switch that follows the instance state, and its settings link
-     * opens the instance form, where its license key and the limits of its own actions are.
+     * opens its own settings page (credit limit of its own actions), not the instance form.
      */
     public function test_the_provider_row_follows_its_instance(): void {
         global $DB, $PAGE;
@@ -225,12 +225,9 @@ final class plugin_list_page_test extends \advanced_testcase {
         $this->assertTrue($provider['hastoggle']);
         $this->assertFalse($provider['toggle']['checked']);
         $this->assertSame(get_string('enableplugin', 'core_admin', $name), $provider['toggle']['label']);
-        $returnurl = new \moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']);
-        $settingsurl = new \moodle_url('/ai/configure.php', [
-            'id' => $instance->id,
-            'returnurl' => $returnurl->out_as_local_url(false),
-        ]);
+        $settingsurl = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => 'aiprovider_datacurso']);
         $this->assertSame($settingsurl->out(false), $provider['settingsurl']);
+        $this->assertStringNotContainsString('/ai/configure.php', $provider['settingsurl']);
 
         // The switch follows the state of the AI providers page.
         $manager->enable_provider_instance($instance);

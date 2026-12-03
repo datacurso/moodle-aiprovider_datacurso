@@ -21,9 +21,9 @@ use core_ai\hook\after_ai_provider_form_hook;
 /**
  * Tests for the provider-instance form extension (hook_listener).
  *
- * The instance form keeps the license key and the limits of the provider's own text and image actions (as the
- * settings page of the provider does on the 4.5 line). The limits of each suite plugin moved to the settings page of
- * the plugin; the instance form only carries their saved values along so that saving the form does not drop them.
+ * The instance form keeps only the license key. The limits of each suite plugin, and the credit limit of the provider's
+ * own text and image actions, are edited on their settings pages (plugins list), as on the 4.5 line; the instance form
+ * points to them and only carries their saved values along so that saving the form does not drop them.
  *
  * @package    aiprovider_datacurso
  * @category   test
@@ -34,6 +34,16 @@ use core_ai\hook\after_ai_provider_form_hook;
 final class hook_listener_test extends \advanced_testcase {
     /** @var string Service id of the provider's own text and image actions. */
     private const OWN = 'aiprovider_datacurso';
+
+    /** @var string[] Saved config keys of the credit limit of the provider's own actions. */
+    private const OWN_KEYS = [
+        'ratelimit_aiprovider_datacurso_enable',
+        'ratelimit_aiprovider_datacurso_limit',
+        'ratelimit_aiprovider_datacurso_window_value',
+        'ratelimit_aiprovider_datacurso_window_unit',
+        'ratelimit_aiprovider_datacurso_credit_text',
+        'ratelimit_aiprovider_datacurso_credit_image',
+    ];
 
     /**
      * Build a bare MoodleQuickForm and dispatch the hook handler on it directly
@@ -96,20 +106,22 @@ final class hook_listener_test extends \advanced_testcase {
     }
 
     /**
-     * The provider's own actions get a flat-keyed credit field each, like the 4.5 settings page of the provider.
+     * The credit limit of the provider's own actions is no longer in the instance form: it lives on the settings page
+     * of the provider, as on the 4.5 line.
      */
-    public function test_own_actions_expose_a_credit_field(): void {
+    public function test_provider_limit_fields_are_not_in_the_instance_form(): void {
         $mform = $this->dispatch();
 
-        $types = new \ReflectionProperty(\MoodleQuickForm::class, '_types');
-        $types->setAccessible(true);
-        $typemap = $types->getValue($mform);
-
-        foreach (provider::get_actions_for_service(self::OWN) as $action) {
-            $field = 'ratelimit_' . self::OWN . "_credit_{$action['key']}";
-            $this->assertTrue($mform->elementExists($field), "Missing credit field {$field}");
-            $this->assertSame(PARAM_INT, $typemap[$field] ?? null);
+        foreach (['header', 'enable', 'limit', 'window', 'window_value', 'window_unit', 'creditperaction_head'] as $suffix) {
+            $this->assertFalse($mform->elementExists('ratelimit_' . self::OWN . "_{$suffix}"), $suffix);
         }
+        foreach (provider::get_actions_for_service(self::OWN) as $action) {
+            $this->assertFalse($mform->elementExists('ratelimit_' . self::OWN . "_credit_{$action['key']}"), $action['key']);
+        }
+        $this->assertStringNotContainsString(
+            get_string('ratelimit_creditperaction', 'aiprovider_datacurso'),
+            $mform->toHtml()
+        );
     }
 
     /**
@@ -144,113 +156,22 @@ final class hook_listener_test extends \advanced_testcase {
     }
 
     /**
-     * The credit fields of the provider's own actions are prefilled from the catalogue default for the action.
+     * Another note points to the settings page of the provider, where the credit limit of its own actions is edited.
      */
-    public function test_credit_field_defaults_from_the_catalogue(): void {
+    public function test_the_form_points_to_the_provider_settings_page(): void {
         $mform = $this->dispatch();
 
-        $action = provider::get_actions_for_service(self::OWN)[0];
-        $field = 'ratelimit_' . self::OWN . "_credit_{$action['key']}";
-
-        $this->assertEquals($action['default'], $mform->getElement($field)->getValue());
+        $this->assertTrue($mform->elementExists('providerlimits_moved'));
+        $html = $mform->getElement('providerlimits_moved')->toHtml();
+        $this->assertStringContainsString('/ai/provider/datacurso/admin/plugin_settings.php', $html);
+        $this->assertStringContainsString('component=aiprovider_datacurso', $html);
     }
 
     /**
-     * The window value defaults to 1 (e.g. "1 hour"): the catalogue default is a credit budget, not a window length.
+     * The saved limits of the suite plugins and of the provider's own actions travel in hidden fields, so that saving
+     * the instance form (which stores exactly the submitted fields) does not erase what is edited on the settings pages.
      */
-    public function test_window_value_defaults_to_one(): void {
-        $mform = $this->dispatch();
-
-        $group = 'ratelimit_' . self::OWN . '_window';
-        $this->assertTrue($mform->elementExists($group), "Missing time window group {$group}");
-
-        $elements = [];
-        foreach ($mform->getElement($group)->getElements() as $element) {
-            $elements[$element->getName()] = $element;
-        }
-
-        $this->assertArrayHasKey('ratelimit_' . self::OWN . '_window_value', $elements);
-        $this->assertArrayHasKey('ratelimit_' . self::OWN . '_window_unit', $elements);
-        $this->assertEquals(1, $elements['ratelimit_' . self::OWN . '_window_value']->getValue());
-        // HTML_QuickForm_select::getValue() always wraps the selected value(s) in an array.
-        $this->assertSame(['hours'], $elements['ratelimit_' . self::OWN . '_window_unit']->getValue());
-    }
-
-    /**
-     * The "limit" field is prefilled from the catalogue default (get_default_window_limit()).
-     */
-    public function test_limit_defaults_from_the_catalogue(): void {
-        $mform = $this->dispatch();
-
-        $field = 'ratelimit_' . self::OWN . '_limit';
-
-        $this->assertTrue($mform->elementExists($field), "Missing limit field {$field}");
-        $this->assertEquals(provider::get_default_window_limit(self::OWN), $mform->getElement($field)->getValue());
-    }
-
-    /**
-     * The time window group and the credit fields carry a help button.
-     */
-    public function test_window_and_credit_fields_have_a_help_button(): void {
-        $mform = $this->dispatch();
-
-        $window = get_object_vars($mform->getElement('ratelimit_' . self::OWN . '_window'));
-        $this->assertNotEmpty($window['_helpbutton'] ?? null);
-
-        $action = provider::get_actions_for_service(self::OWN)[0];
-        $credit = get_object_vars($mform->getElement('ratelimit_' . self::OWN . "_credit_{$action['key']}"));
-        $this->assertNotEmpty($credit['_helpbutton'] ?? null);
-    }
-
-    /**
-     * Credit fields carry a client-side positive-integer validation rule. There is no server-side validation() seam
-     * on core_ai\form\ai_provider_form, so this must be a client rule registered via addRule().
-     */
-    public function test_credit_field_has_a_positive_integer_client_rule(): void {
-        $mform = $this->dispatch();
-
-        $action = provider::get_actions_for_service(self::OWN)[0];
-        $field = 'ratelimit_' . self::OWN . "_credit_{$action['key']}";
-
-        $reflection = new \ReflectionProperty(\MoodleQuickForm::class, '_rules');
-        $reflection->setAccessible(true);
-        $rules = $reflection->getValue($mform);
-        $this->assertArrayHasKey($field, $rules, "Missing validation rule(s) for {$field}");
-
-        $matching = array_filter(
-            $rules[$field],
-            static fn(array $rule): bool => $rule['type'] === 'regex' && $rule['validation'] === 'client'
-        );
-        $this->assertNotEmpty($matching, "Missing client-side regex rule for {$field}");
-
-        $rule = reset($matching);
-        $this->assertSame('/^[1-9]\d*$/', $rule['format']);
-        $this->assertSame(1, preg_match($rule['format'], '4321'));
-        $this->assertSame(0, preg_match($rule['format'], '0'));
-        $this->assertSame(0, preg_match($rule['format'], 'abc'));
-    }
-
-    /**
-     * Credit fields are hidden when the limit of the provider's own actions is disabled.
-     */
-    public function test_credit_fields_hide_when_the_limit_is_disabled(): void {
-        $mform = $this->dispatch();
-
-        $action = provider::get_actions_for_service(self::OWN)[0];
-        $field = 'ratelimit_' . self::OWN . "_credit_{$action['key']}";
-
-        $reflection = new \ReflectionProperty(\MoodleQuickForm::class, '_hideifs');
-        $reflection->setAccessible(true);
-        $hideifs = $reflection->getValue($mform);
-
-        $this->assertContains($field, $hideifs['ratelimit_' . self::OWN . '_enable']['eq']['0'] ?? []);
-    }
-
-    /**
-     * The saved limits of the suite plugins travel in hidden fields, so that saving the instance form (which stores
-     * exactly the submitted fields) does not erase what is edited on the settings page of each plugin.
-     */
-    public function test_saved_limits_of_the_suite_plugins_are_kept_in_hidden_fields(): void {
+    public function test_saved_limits_are_kept_in_hidden_fields(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
 
@@ -261,32 +182,79 @@ final class hook_listener_test extends \advanced_testcase {
             'ratelimit_local_coursegen_credit_course_image' => 450,
             'ratelimit_local_socialcert_requests_limit' => 3,
             'ratelimit_local_jedomi_credit_default' => 7,
+            'ratelimit_aiprovider_datacurso_enable' => 1,
             'ratelimit_aiprovider_datacurso_limit' => 12,
             'ratelimit_aiprovider_datacurso_window_value' => 2,
             'ratelimit_aiprovider_datacurso_window_unit' => 'days',
+            'ratelimit_aiprovider_datacurso_credit_text' => 2,
             'ratelimit_aiprovider_datacurso_credit_image' => 31,
         ]);
         $mform = $this->dispatch_for_instance((int) $instance->id);
 
-        foreach (
-            [
-                'ratelimit_local_coursegen_enable', 'ratelimit_local_coursegen_limit',
-                'ratelimit_local_coursegen_credit_course_image', 'ratelimit_local_socialcert_requests_limit',
-                'ratelimit_local_jedomi_credit_default',
-            ] as $name
-        ) {
+        $preserved = array_merge([
+            'ratelimit_local_coursegen_enable', 'ratelimit_local_coursegen_limit',
+            'ratelimit_local_coursegen_credit_course_image', 'ratelimit_local_socialcert_requests_limit',
+            'ratelimit_local_jedomi_credit_default',
+        ], self::OWN_KEYS);
+        foreach ($preserved as $name) {
             $this->assertTrue($mform->elementExists($name), $name);
             $this->assertSame('hidden', $mform->getElement($name)->getType(), $name);
         }
-        // The visible field of the provider's own service stays visible, not hidden.
-        $this->assertNotSame('hidden', $mform->getElement('ratelimit_aiprovider_datacurso_limit')->getType());
-        // The fields of the provider's own actions, children of a group included, exist once and are not duplicated.
+        // Each field exists once.
         $html = $mform->toHtml();
-        foreach (['window_value', 'window_unit', 'credit_image', 'limit'] as $suffix) {
-            $this->assertSame(1, substr_count($html, 'name="ratelimit_aiprovider_datacurso_' . $suffix . '"'), $suffix);
+        foreach (self::OWN_KEYS as $name) {
+            $this->assertSame(1, substr_count($html, 'name="' . $name . '"'), $name);
         }
         // Nothing is invented for keys that were never saved.
         $this->assertFalse($mform->elementExists('ratelimit_local_forum_ai_limit'));
+    }
+
+    /**
+     * Saving the instance form keeps the credit limit of the provider and the limits of the suite plugins.
+     *
+     * Simulates ai/configure.php: the form is filled with the saved config (set_data), the browser posts back every
+     * field (the hidden ones included) with a new license key, and the submitted fields replace the instance config.
+     */
+    public function test_saving_the_instance_form_keeps_the_provider_limit(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $saved = [
+            'licensekey' => 'old-key',
+            'ratelimit_aiprovider_datacurso_enable' => 1,
+            'ratelimit_aiprovider_datacurso_limit' => 45,
+            'ratelimit_aiprovider_datacurso_window_value' => 2,
+            'ratelimit_aiprovider_datacurso_window_unit' => 'days',
+            'ratelimit_aiprovider_datacurso_credit_text' => 3,
+            'ratelimit_aiprovider_datacurso_credit_image' => 40,
+            'ratelimit_local_coursegen_limit' => 900,
+            'ratelimit_local_socialcert_requests_limit' => 3,
+        ];
+        $instance = $this->create_instance($saved);
+        $mform = $this->dispatch_for_instance((int) $instance->id);
+        $mform->setDefaults($saved);
+
+        // What the browser posts back: every field of the form, with the new license key.
+        $submitted = array_merge($mform->exportValues(), ['licensekey' => 'new-key']);
+        $manager = new \core_ai\manager($DB);
+        $manager->update_provider_instance(provider: $instance, config: $submitted);
+
+        $config = \aiprovider_datacurso\local\limit_settings::get_provider_instance()->config;
+        $this->assertSame('new-key', $config['licensekey']);
+        foreach (self::OWN_KEYS as $name) {
+            $this->assertEquals($saved[$name], $config[$name] ?? null, $name);
+        }
+        $this->assertEquals(900, $config['ratelimit_local_coursegen_limit'] ?? null);
+        $this->assertEquals(3, $config['ratelimit_local_socialcert_requests_limit'] ?? null);
+
+        // The provider reads the same credit limit as before the license key changed.
+        $credit = \aiprovider_datacurso\local\limit_settings::get_credit_settings(self::OWN);
+        $this->assertSame(1, $credit['enable']);
+        $this->assertSame(45, $credit['limit']);
+        $this->assertSame(2, $credit['windowvalue']);
+        $this->assertSame('days', $credit['windowunit']);
+        $this->assertSame(['text' => 3, 'image' => 40], $credit['credit']);
     }
 
     /**
@@ -297,28 +265,15 @@ final class hook_listener_test extends \advanced_testcase {
         $this->setAdminUser();
 
         $other = $this->create_instance(
-            ['apikey' => 'k', 'ratelimit_local_coursegen_limit' => 5],
+            ['apikey' => 'k', 'ratelimit_local_coursegen_limit' => 5, 'ratelimit_aiprovider_datacurso_limit' => 5],
             \aiprovider_openai\provider::class
         );
 
         foreach ([0, (int) $other->id, -1] as $id) {
             $mform = $this->dispatch_for_instance($id);
             $this->assertFalse($mform->elementExists('ratelimit_local_coursegen_limit'), (string) $id);
+            $this->assertFalse($mform->elementExists('ratelimit_aiprovider_datacurso_limit'), (string) $id);
         }
-    }
-
-    /**
-     * The credits of the provider's own actions are prefilled with the saved instance values.
-     */
-    public function test_own_credit_fields_prefill_from_the_saved_instance(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-
-        $instance = $this->create_instance(['licensekey' => 'k', 'ratelimit_aiprovider_datacurso_credit_image' => 44]);
-        $mform = $this->dispatch_for_instance((int) $instance->id);
-
-        $this->assertEquals(44, $mform->getElement('ratelimit_aiprovider_datacurso_credit_image')->getValue());
-        $this->assertEquals(1, $mform->getElement('ratelimit_aiprovider_datacurso_credit_text')->getValue());
     }
 
     /**

@@ -62,17 +62,30 @@ Feature: Datacurso plugins list tab
     And "Settings" "link" should exist in the "Datacurso AI Provider" "table_row"
     And "Datacurso AI Provider link" "link" should exist in the "Datacurso AI Provider" "table_row"
     And I click on "Settings" "link" in the "Datacurso AI Provider" "table_row"
-    And I should see "AI providers"
+    And I should see "Datacurso AI Provider settings"
+    And I should see "there is none enabled"
+    And "creditlimit_limit" "field" should not exist
+    And "Site administration > AI > AI providers" "link" should exist
 
-  Scenario: The settings link of the provider opens its instance form, which returns to the plugins list
+  Scenario: The settings page of the provider holds only its credit limit and links to its instance for the license key
     Given the following "core_ai > ai providers" exist:
       | provider             | name                  | enabled | licensekey |
-      | aiprovider_datacurso | Datacurso AI provider | 0       | testkey123 |
+      | aiprovider_datacurso | Datacurso AI provider | 1       | testkey123 |
     And I reload the page
     When I click on "Settings" "link" in the "Datacurso AI Provider" "table_row"
-    Then the field "License key" matches value "testkey123"
+    Then I should see "Datacurso AI Provider settings"
+    And I should see "Credit limit"
+    And "creditlimit_limit" "field" should exist
+    And "License key" "field" should not exist
+    And "Enabled" "field" should not exist
+    And I should not see "Request limit"
+    And I press "Save changes"
+    And I should see "The settings of Datacurso AI Provider have been saved."
+    And I click on "Settings" "link" in the "Datacurso AI Provider" "table_row"
+    And I click on "Datacurso provider instance" "link"
+    And the field "License key" matches value "testkey123"
     And I press "Cancel"
-    And "Enable Datacurso AI Provider" "checkbox" should exist in the "Datacurso AI Provider" "table_row"
+    And I should see "Datacurso AI Provider settings"
 
   @javascript
   Scenario: Enable and disable the provider instance from its switch without leaving the tab

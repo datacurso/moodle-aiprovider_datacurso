@@ -18,6 +18,7 @@ namespace aiprovider_datacurso\form;
 
 use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\request_limit_config;
 
 defined('MOODLE_INTERNAL') || die();
@@ -37,12 +38,20 @@ require_once($CFG->dirroot . '/ai/provider/datacurso/tests/fixtures/request_limi
 #[\PHPUnit\Framework\Attributes\CoversClass(plugin_settings_form::class)]
 final class plugin_settings_form_test extends \advanced_testcase {
     /**
-     * A component that is not a suite plugin is rejected.
+     * A component that is neither a suite plugin nor the provider itself is rejected.
      *
      * S3: the settings page only accepts listed components.
      */
     public function test_require_suite_plugin_rejects_components_outside_the_list(): void {
         plugin_settings_form::require_suite_plugin('local_forum_ai');
+        // The provider itself has a settings page too, as on the 4.5 line; no other AI provider does.
+        plugin_settings_form::require_suite_plugin('aiprovider_datacurso');
+        try {
+            plugin_settings_form::require_suite_plugin('aiprovider_openai');
+            $this->fail('Another AI provider must be rejected.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('invalidsuiteplugin', $e->errorcode);
+        }
 
         $this->expectException(\moodle_exception::class);
         $this->expectExceptionMessage(get_string('invalidsuiteplugin', 'aiprovider_datacurso', 'mod_forum'));
@@ -411,16 +420,6 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * On Moodle 5.x the provider itself has no settings form here: its settings live in its instance form, which the
-     * plugins list links to, so the form refuses it like any component outside the list.
-     */
-    public function test_the_provider_itself_has_no_settings_form(): void {
-        $this->expectException(\moodle_exception::class);
-        $this->expectExceptionMessage(get_string('invalidsuiteplugin', 'aiprovider_datacurso', 'aiprovider_datacurso'));
-        plugin_settings_form::require_suite_plugin('aiprovider_datacurso');
-    }
-
-    /**
      * Element names of the form in display order, with each header prefixed by "header:".
      *
      * @param plugin_settings_form $form Form to inspect.
@@ -484,5 +483,187 @@ final class plugin_settings_form_test extends \advanced_testcase {
         // A plugin without extension has no extension section.
         $plain = new plugin_settings_form(null, ['component' => 'local_forum_ai']);
         $this->assertNotContains('header:extension_header', $this->element_order($plain));
+    }
+
+    /**
+     * The settings page of the provider holds only its credit limit: no "Enabled", no request limit, no extension and
+     * no license key, which stays in the instance form.
+     */
+    public function test_provider_form_shows_the_credit_limit_only(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        request_limit_config::get_instance();
+
+        $form = new plugin_settings_form(null, ['component' => provider_settings::COMPONENT]);
+        $order = $this->element_order($form);
+        $html = $form->render();
+
+        foreach (
+            [
+                'creditlimit_enable', 'creditlimit_limit', 'creditlimit_windowvalue', 'creditlimit_windowunit',
+                'creditperaction[text]', 'creditperaction[image]',
+            ] as $name
+        ) {
+            $this->assertStringContainsString('name="' . $name . '"', $html, $name);
+        }
+        $headers = array_values(array_filter(
+            $order,
+            static fn(string $name): bool => str_starts_with($name, 'header:')
+        ));
+        $this->assertSame(['header:creditlimit_header'], $headers);
+        $this->assertNotContains('licensekey', $order);
+        $this->assertStringNotContainsString('licensekey', $html);
+        $this->assertStringNotContainsString(request_limit_config::LICENSE_KEY, $html);
+        $this->assertStringNotContainsString('name="enabled"', $html);
+        $this->assertStringNotContainsString('requestlimit', $html);
+
+        $current = plugin_settings_form::current_data(provider_settings::COMPONENT);
+        $this->assertArrayNotHasKey('licensekey', $current);
+        $this->assertArrayNotHasKey('enabled', $current);
+        $this->assertArrayNotHasKey('requestlimit_enable', $current);
+    }
+
+    /**
+     * The provider form is prefilled from the instance config and, for what is not saved, from the catalogue.
+     */
+    public function test_provider_form_prefills_from_the_instance_and_the_catalogue(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        request_limit_config::save('local_socialcert', false, 1, 1, 'days', [
+            'ratelimit_aiprovider_datacurso_enable' => 1,
+            'ratelimit_aiprovider_datacurso_limit' => 77,
+            'ratelimit_aiprovider_datacurso_window_value' => 3,
+            'ratelimit_aiprovider_datacurso_window_unit' => 'days',
+            'ratelimit_aiprovider_datacurso_credit_image' => 44,
+        ]);
+
+        $current = plugin_settings_form::current_data(provider_settings::COMPONENT);
+        $this->assertSame(1, $current['creditlimit_enable']);
+        $this->assertSame(77, $current['creditlimit_limit']);
+        $this->assertSame(3, $current['creditlimit_windowvalue']);
+        $this->assertSame('days', $current['creditlimit_windowunit']);
+        $this->assertSame(44, $current['creditperaction']['image']);
+        $catalogue = array_column(
+            \aiprovider_datacurso\provider::get_actions_for_service(provider_settings::COMPONENT),
+            'default',
+            'key'
+        );
+        $this->assertSame((int) $catalogue['text'], $current['creditperaction']['text']);
+    }
+
+    /**
+     * Saving the provider form merges its credit limit into the instance config: the license key and every other key
+     * stay, a submitted license key is ignored, and neither the state of the provider nor a suite plugin state changes.
+     */
+    public function test_saving_the_provider_form_writes_the_instance_config_and_keeps_the_rest(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        request_limit_config::save('local_socialcert', true, 3, 1, 'hours', [
+            'ratelimit_local_coursegen_limit' => 900,
+            'someotherkey' => 'kept',
+        ]);
+        $wasenabled = provider_settings::is_enabled();
+
+        plugin_settings_form::save(provider_settings::COMPONENT, (object) [
+            'enabled' => 0,
+            'licensekey' => 'DC-HIJACK',
+            'creditlimit_enable' => 1,
+            'creditlimit_limit' => 45,
+            'creditlimit_windowvalue' => 2,
+            'creditlimit_windowunit' => 'days',
+            'creditperaction' => ['text' => 3, 'image' => 40],
+            'requestlimit_enable' => 1,
+            'requestlimit_limit' => 2,
+        ]);
+
+        $config = limit_settings::get_provider_instance()->config;
+        $this->assertSame(1, $config['ratelimit_aiprovider_datacurso_enable']);
+        $this->assertSame(45, $config['ratelimit_aiprovider_datacurso_limit']);
+        $this->assertSame(2, $config['ratelimit_aiprovider_datacurso_window_value']);
+        $this->assertSame('days', $config['ratelimit_aiprovider_datacurso_window_unit']);
+        $this->assertSame(3, $config['ratelimit_aiprovider_datacurso_credit_text']);
+        $this->assertSame(40, $config['ratelimit_aiprovider_datacurso_credit_image']);
+        // Everything else is kept: the license key, the limits of the suite plugins and unrelated keys.
+        $this->assertSame(request_limit_config::LICENSE_KEY, $config['licensekey']);
+        $this->assertSame(900, $config['ratelimit_local_coursegen_limit']);
+        $this->assertSame(3, $config['ratelimit_local_socialcert_requests_limit']);
+        $this->assertSame('kept', $config['someotherkey']);
+        // No request limit for the provider, no state change, no suite plugin state for it.
+        $this->assertArrayNotHasKey('ratelimit_aiprovider_datacurso_requests_enable', $config);
+        $this->assertSame($wasenabled, provider_settings::is_enabled());
+        $this->assertFalse(get_config('aiprovider_datacurso', 'plugin_enabled_aiprovider_datacurso'));
+
+        // Reopening the form shows the saved values.
+        $current = plugin_settings_form::current_data(provider_settings::COMPONENT);
+        $this->assertSame(45, $current['creditlimit_limit']);
+        $this->assertSame(['text' => 3, 'image' => 40], $current['creditperaction']);
+    }
+
+    /**
+     * The provider form validates the credit limit as every plugin does.
+     */
+    public function test_provider_form_validates_the_credit_limit(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        request_limit_config::get_instance();
+
+        $form = new plugin_settings_form(null, ['component' => provider_settings::COMPONENT]);
+        $errors = $form->validation([
+            'creditlimit_limit' => -1,
+            'creditlimit_windowvalue' => 0,
+            'creditperaction' => ['image' => -2],
+        ], []);
+
+        $this->assertArrayHasKey('creditlimit_limit', $errors);
+        $this->assertArrayHasKey('creditlimit_windowgroup', $errors);
+        $this->assertArrayHasKey('creditperaction[image]', $errors);
+        $this->assertSame([], $form->validation([
+            'creditlimit_limit' => 0,
+            'creditlimit_windowvalue' => 1,
+            'creditperaction' => ['image' => 0],
+        ], []));
+    }
+
+    /**
+     * Without an enabled provider instance the provider form has nothing to edit, and saving writes nothing.
+     */
+    public function test_provider_form_without_an_instance_saves_nothing(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->assertFalse(plugin_settings_form::has_limit_settings());
+        $form = new plugin_settings_form(null, ['component' => provider_settings::COMPONENT]);
+        $html = $form->render();
+        $this->assertStringNotContainsString('creditlimit', $html);
+        $this->assertStringNotContainsString('name="enabled"', $html);
+        $this->assertSame(
+            ['component' => provider_settings::COMPONENT],
+            plugin_settings_form::current_data(provider_settings::COMPONENT)
+        );
+
+        plugin_settings_form::save(provider_settings::COMPONENT, (object) ['creditlimit_enable' => 1, 'creditlimit_limit' => 5]);
+
+        $this->assertNull(limit_settings::get_first_provider_instance());
+        $this->assertFalse(get_config('aiprovider_datacurso', 'plugin_enabled_aiprovider_datacurso'));
+    }
+
+    /**
+     * Saving the provider form needs the manageconfig capability, as for every plugin.
+     */
+    public function test_saving_the_provider_form_requires_manageconfig(): void {
+        $this->resetAfterTest();
+        request_limit_config::get_instance();
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        try {
+            plugin_settings_form::save(provider_settings::COMPONENT, (object) ['creditlimit_limit' => 2]);
+            $this->fail('A user without manageconfig must not change the provider limit.');
+        } catch (\required_capability_exception $e) {
+            $this->assertArrayNotHasKey(
+                'ratelimit_aiprovider_datacurso_limit',
+                limit_settings::get_provider_instance()->config
+            );
+        }
     }
 }

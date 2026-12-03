@@ -205,8 +205,9 @@ link of the plugin (`/ai/provider/datacurso/admin/plugin_settings.php?component=
 **Enabled** switch, the **credit limit** (enable, credits per window, window and estimated credits per action) and, only
 for Share Certificate AI, the **request limit**. The values are validated on the server and kept in the configuration of
 the enabled Datacurso provider instance, so the limiter and the consumer plugins read them from there; the provider
-instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`) keeps the license key and
-the limit of the provider's own text and image actions, and points to the plugins list. The **Configuration** tab of the
+instance form (`Site administration > General > AI > AI Providers > Datacurso AI Provider`) keeps only the license key,
+and points to the plugins list and to the settings page of the provider. Saving the instance form keeps every saved
+limit (the plugins' and the provider's), which travel in hidden fields of the form. The **Configuration** tab of the
 report has no form: it shows whether the provider is enabled and opens the provider instance in a new browser tab.
 There are no per-user token limits and no per-service user allowlist: access control is handled entirely by Moodle
 permissions, and consumption limits are enforced centrally by the Datacurso service against the values saved there.
@@ -214,10 +215,12 @@ Without an enabled provider instance the limits cannot be saved (the page says s
 
 The first row of the **plugins list** tab is the **Datacurso AI Provider** itself. Its switch enables or disables the
 provider instance, the same state as `Site administration > General > AI > AI Providers` (it also needs
-`moodle/site:config`; disabling it disables every enabled Datacurso instance), and its **Settings** link opens the
-provider instance form, with the license key and the limit of the provider's own text and image actions, which returns
-to the plugins list. While the site has no Datacurso instance the row has no switch and the link leads to the AI
-providers page, where the instance is created.
+`moodle/site:config`; disabling it disables every enabled Datacurso instance), and its **Settings** link opens its own
+settings page (`/ai/provider/datacurso/admin/plugin_settings.php?component=aiprovider_datacurso`, `manageconfig`), as on
+the Moodle 4.5 line. That page holds only the **credit limit** of the provider's own text and image actions (no
+"Enabled", no request limit); the license key stays in the provider instance form, which the page links to (it needs
+`moodle/site:config`) and which returns to the page after saving. While the site has no Datacurso instance the row has
+no switch, and without an enabled instance the settings page shows a link to the AI providers page instead of the form.
 
 On the settings page of a plugin, the fields the plugin adds itself (for example the AI service of Jedomi) are in a
 section of their own, "<plugin> settings", after the limits.
