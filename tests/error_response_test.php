@@ -63,6 +63,15 @@ final class error_response_test extends \advanced_testcase {
             enabled: true,
             config: ['licensekey' => 'test-key'],
         );
+
+        // Resolve the region of the licence beforehand, so building the client never asks the real shop.
+        set_config(\aiprovider_datacurso\local\license_region::REGION, '0', 'aiprovider_datacurso');
+        set_config(
+            \aiprovider_datacurso\local\license_region::FINGERPRINT,
+            \aiprovider_datacurso\local\license_region::fingerprint(),
+            'aiprovider_datacurso'
+        );
+        set_config(\aiprovider_datacurso\local\license_region::CHECKED, time(), 'aiprovider_datacurso');
     }
 
     /**
