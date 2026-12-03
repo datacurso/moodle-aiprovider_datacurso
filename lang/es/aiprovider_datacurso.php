@@ -281,8 +281,6 @@ $string['privacy:metadata:datacurso_course_service:userid'] = 'Un token seudóni
 $string['privacy:metadata:datacurso_shop'] = 'Tienda Datacurso (shop.datacurso.com): valida la licencia y mantiene el libro de consumo de créditos por usuario (ID de usuario, servicio, acción, créditos, saldo y fecha), que devuelve a este sitio para el informe local de consumo.';
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'La clave de licencia del sitio, enviada como cabecera de la solicitud para autenticar el sitio.';
 $string['provider_noinstance'] = 'El sitio todavía no tiene una instancia del proveedor de IA Datacurso. Créela en Administración del sitio > IA > Proveedores de IA.';
-$string['providerlimits_heading'] = 'Límites de las acciones propias del proveedor';
-$string['providerlimits_moved_desc'] = 'El límite de créditos de las acciones propias de texto e imagen del proveedor se configura en <a href="{$a->url}">su página de ajustes</a>.';
 $string['ratelimit_creditperaction'] = 'Créditos por acción';
 $string['ratelimit_creditperaction_desc'] = 'Créditos máximos estimados que puede costar una sola acción de este plugin. La solicitud se bloquea de antemano cuando los créditos restantes en la ventana son menos que este valor.';
 $string['ratelimit_creditperaction_help'] = 'Créditos máximos estimados que puede costar una sola acción de este plugin. La solicitud se bloquea de antemano cuando los créditos restantes en la ventana son menos que este valor.';

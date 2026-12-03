@@ -66,22 +66,14 @@ class hook_listener {
         );
 
         // The limits of each suite plugin, and the credit limit of the provider's own text and image actions, are
-        // edited on their settings pages (plugins list), as on the 4.5 line. The instance form only keeps the license
-        // key and carries the saved limits along.
+        // edited on their settings pages (plugins list, where the provider is the first row), as on the 4.5 line.
+        // The instance form only keeps the license key and carries the saved limits along.
         $mform->addElement(
             'static',
             'ratelimits_moved',
             get_string('ratelimits_heading', 'aiprovider_datacurso'),
             get_string('ratelimits_moved_desc', 'aiprovider_datacurso', (object) [
                 'url' => (new \moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']))->out(),
-            ])
-        );
-        $mform->addElement(
-            'static',
-            'providerlimits_moved',
-            get_string('providerlimits_heading', 'aiprovider_datacurso'),
-            get_string('providerlimits_moved_desc', 'aiprovider_datacurso', (object) [
-                'url' => \aiprovider_datacurso\local\provider_settings::get_settings_url()->out(),
             ])
         );
 

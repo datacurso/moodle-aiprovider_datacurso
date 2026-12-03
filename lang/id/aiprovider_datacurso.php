@@ -281,8 +281,6 @@ $string['privacy:metadata:datacurso_course_service:userid'] = 'Token pseudonim y
 $string['privacy:metadata:datacurso_shop'] = 'Toko Datacurso (shop.datacurso.com): memvalidasi lisensi dan menyimpan buku besar konsumsi kredit per pengguna (ID pengguna, layanan, tindakan, kredit, saldo, dan tanggal), yang dikembalikan ke situs ini untuk laporan konsumsi lokal.';
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'Kunci lisensi situs, dikirim sebagai header permintaan untuk mengautentikasi situs.';
 $string['provider_noinstance'] = 'Situs belum memiliki instans Penyedia AI Datacurso. Buat di Administrasi situs > AI > Penyedia AI.';
-$string['providerlimits_heading'] = 'Batas aksi bawaan penyedia';
-$string['providerlimits_moved_desc'] = 'The credit limit of the provider\'s own text and image actions is configured on <a href="{$a->url}">its settings page</a>.';
 $string['ratelimit_creditperaction'] = 'Credits per action';
 $string['ratelimit_creditperaction_desc'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
 $string['ratelimit_creditperaction_help'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';

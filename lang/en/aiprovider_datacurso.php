@@ -281,8 +281,6 @@ $string['privacy:metadata:datacurso_course_service:userid'] = 'A pseudonymous, s
 $string['privacy:metadata:datacurso_shop'] = 'Datacurso shop (shop.datacurso.com): validates the license and keeps the credit consumption ledger per user (user ID, service, action, credits, balance and date), which it returns to this site for the local consumption report.';
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'The site license key, sent as a request header to authenticate the site.';
 $string['provider_noinstance'] = 'The site has no Datacurso AI provider instance yet. Create it in Site administration > AI > AI providers.';
-$string['providerlimits_heading'] = 'Limits of the provider\'s own actions';
-$string['providerlimits_moved_desc'] = 'The credit limit of the provider\'s own text and image actions is configured on <a href="{$a->url}">its settings page</a>.';
 $string['ratelimit_creditperaction'] = 'Credits per action';
 $string['ratelimit_creditperaction_desc'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
 $string['ratelimit_creditperaction_help'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';

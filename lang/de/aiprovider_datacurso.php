@@ -281,8 +281,6 @@ $string['privacy:metadata:datacurso_course_service:userid'] = 'Ein pseudonymes, 
 $string['privacy:metadata:datacurso_shop'] = 'Datacurso-Shop (shop.datacurso.com): validiert die Lizenz und führt das Kreditverbrauchsbuch pro Benutzer (Benutzer-ID, Dienst, Aktion, Kredite, Guthaben und Datum), das er an diese Website für den lokalen Verbrauchsbericht zurückgibt.';
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'Der Website-Lizenzschlüssel, der als Anfrage-Header gesendet wird, um die Website zu authentifizieren.';
 $string['provider_noinstance'] = 'Die Website hat noch keine Instanz des Datacurso KI-Anbieters. Erstellen Sie sie unter Website-Administration > KI > KI-Anbieter.';
-$string['providerlimits_heading'] = 'Limits der eigenen Aktionen des Anbieters';
-$string['providerlimits_moved_desc'] = 'The credit limit of the provider\'s own text and image actions is configured on <a href="{$a->url}">its settings page</a>.';
 $string['ratelimit_creditperaction'] = 'Credits per action';
 $string['ratelimit_creditperaction_desc'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
 $string['ratelimit_creditperaction_help'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';

@@ -156,15 +156,15 @@ final class hook_listener_test extends \advanced_testcase {
     }
 
     /**
-     * Another note points to the settings page of the provider, where the credit limit of its own actions is edited.
+     * The instance form says nothing about the provider's own limits: they live on its settings page, reached from
+     * the plugins list the single note already points to.
      */
-    public function test_the_form_points_to_the_provider_settings_page(): void {
+    public function test_the_form_has_no_note_about_the_provider_limits(): void {
         $mform = $this->dispatch();
 
-        $this->assertTrue($mform->elementExists('providerlimits_moved'));
-        $html = $mform->getElement('providerlimits_moved')->toHtml();
-        $this->assertStringContainsString('/ai/provider/datacurso/admin/plugin_settings.php', $html);
-        $this->assertStringContainsString('component=aiprovider_datacurso', $html);
+        $this->assertFalse($mform->elementExists('providerlimits_moved'));
+        $html = $mform->getElement('ratelimits_moved')->toHtml();
+        $this->assertStringNotContainsString('component=aiprovider_datacurso', $html);
     }
 
     /**

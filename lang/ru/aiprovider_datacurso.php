@@ -281,8 +281,6 @@ $string['privacy:metadata:datacurso_course_service:userid'] = 'Псевдони�
 $string['privacy:metadata:datacurso_shop'] = 'Магазин Datacurso (shop.datacurso.com): проверяет лицензию и ведёт учёт потребления кредитов по каждому пользователю (ID пользователя, сервис, действие, кредиты, баланс и дата), который возвращается на этот сайт для локального отчёта о потреблении.';
 $string['privacy:metadata:datacurso_shop:licensekey'] = 'Лицензионный ключ сайта, отправляемый в качестве заголовка запроса для аутентификации сайта.';
 $string['provider_noinstance'] = 'На сайте ещё нет экземпляра провайдера ИИ Datacurso. Создайте его в разделе Администрирование сайта > ИИ > Провайдеры ИИ.';
-$string['providerlimits_heading'] = 'Лимиты собственных действий провайдера';
-$string['providerlimits_moved_desc'] = 'The credit limit of the provider\'s own text and image actions is configured on <a href="{$a->url}">its settings page</a>.';
 $string['ratelimit_creditperaction'] = 'Credits per action';
 $string['ratelimit_creditperaction_desc'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
 $string['ratelimit_creditperaction_help'] = 'Estimated maximum credits a single action of this plugin can cost. A request is blocked upfront when the credits remaining in the window are fewer than this value.';
