@@ -17,7 +17,8 @@
 {{!
     @template aiprovider_datacurso/plugin_list_page
 
-    Table of the Datacurso suite plugins in the plugins tab of the provider reports: name, description,
+    Table of the provider itself (first row) and the Datacurso suite plugins in the plugins tab of the provider
+    reports: name, description,
     whether the plugin is installed, a switch that enables or disables it in the provider (installed
     plugins only), a link to its settings page in the provider (only when the plugin adds its own fields)
     and an icon link to its page on moodle.org. The switch follows the core AI "Actions" tables.
@@ -34,7 +35,7 @@
 
     Context variables required for this template:
     * hasplugins bool - True when there is at least one plugin to list.
-    * plugins array - One entry per suite plugin, each with:
+    * plugins array - One entry for the provider and one per suite plugin, each with:
         * component string - Frankenstyle component name.
         * name string - Display name of the plugin.
         * description string - Short description of the plugin.
@@ -42,15 +43,17 @@
         * linktitle string - Accessible name of the moodle.org link.
         * installed bool - Whether the plugin is installed on this site.
         * enabled bool - Whether the plugin is enabled in the provider.
-        * hastoggle bool - Whether to show the switch (only installed plugins).
+        * hastoggle bool - Whether to show the switch (only installed plugins; for the provider, only when the
+          site has a Datacurso provider instance).
         * toggle object - Context of the core/toggle switch; present when hastoggle is true. Built by
           plugin_list_page::toggle_context() with id, checked, title, label, labelclasses and the
           dataattributes action, component, name and state listed above.
 
     The example context leaves the switch out: on Moodle 5.2 core/toggle renders autocomplete="off" on its
     checkbox, which the HTML validator of the template linter rejects.
-        * hassettings bool - Whether to show the settings link (only plugins with their own fields).
-        * settingsurl string - Settings page of the plugin in the provider; empty when hassettings is false.
+        * hassettings bool - Whether to show the settings link (only plugins with their own fields, and the provider).
+        * settingsurl string - Settings page of the plugin in the provider (for the provider, its instance form or
+          the AI providers page); empty when hassettings is false.
 
     Example context (json):
     {

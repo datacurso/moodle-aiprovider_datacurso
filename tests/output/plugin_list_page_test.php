@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\output;
 
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\suite_plugins;
 
 /**
@@ -28,6 +29,7 @@ use aiprovider_datacurso\local\suite_plugins;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers \aiprovider_datacurso\output\plugin_list_page
  * @covers \aiprovider_datacurso\local\suite_plugins::get_overview
+ * @covers \aiprovider_datacurso\local\provider_settings::get_overview_row
  */
 final class plugin_list_page_test extends \advanced_testcase {
     /**
@@ -167,5 +169,71 @@ final class plugin_list_page_test extends \advanced_testcase {
         $this->assertTrue($toggle['checked']);
         $this->assertSame(get_string('disableplugin', 'core_admin', 'Forum AI'), $toggle['label']);
         $this->assertSame(['name' => 'state', 'value' => 1], $toggle['dataattributes'][3]);
+    }
+
+    /**
+     * The tab lists the provider first, always installed, followed by the nine suite plugins. Without a Datacurso
+     * instance it is disabled and has no switch; its settings link opens its own settings page, as on the 4.5 line.
+     */
+    public function test_the_provider_is_the_first_row(): void {
+        global $PAGE;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $data = plugin_list_page::create()->export_for_template($PAGE->get_renderer('core'));
+
+        $this->assertCount(10, $data['plugins']);
+        $components = array_column($data['plugins'], 'component');
+        $this->assertSame(provider_settings::COMPONENT, $components[0]);
+        $this->assertSame(array_keys(suite_plugins::get_all()), array_slice($components, 1));
+
+        $provider = $data['plugins'][0];
+        $name = get_string('pluginname', 'aiprovider_datacurso');
+        $this->assertSame($name, $provider['name']);
+        $this->assertSame(get_string('plugindesc_provider', 'aiprovider_datacurso'), $provider['description']);
+        $this->assertSame('https://moodle.org/plugins/aiprovider_datacurso', $provider['url']);
+        $this->assertTrue($provider['installed']);
+        $this->assertFalse($provider['enabled']);
+        $this->assertTrue($provider['hassettings']);
+        $settingsurl = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => 'aiprovider_datacurso']);
+        $this->assertSame($settingsurl->out(false), $provider['settingsurl']);
+        $this->assertFalse($provider['hastoggle']);
+        $this->assertArrayNotHasKey('toggle', $provider);
+        $this->assertArrayNotHasKey('toggleable', $provider);
+    }
+
+    /**
+     * With a Datacurso instance the provider row has a switch that follows the instance state, and its settings link
+     * opens its own settings page (credit limit of its own actions), not the instance form.
+     */
+    public function test_the_provider_row_follows_its_instance(): void {
+        global $DB, $PAGE;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $manager = new \core_ai\manager($DB);
+        $instance = $manager->create_provider_instance(
+            classname: \aiprovider_datacurso\provider::class,
+            name: 'Datacurso',
+            enabled: false,
+            config: ['licensekey' => 'test-key'],
+        );
+        $name = get_string('pluginname', 'aiprovider_datacurso');
+
+        $provider = plugin_list_page::create()->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+
+        $this->assertFalse($provider['enabled']);
+        $this->assertTrue($provider['hastoggle']);
+        $this->assertFalse($provider['toggle']['checked']);
+        $this->assertSame(get_string('enableplugin', 'core_admin', $name), $provider['toggle']['label']);
+        $settingsurl = new \moodle_url('/ai/provider/datacurso/admin/plugin_settings.php', ['component' => 'aiprovider_datacurso']);
+        $this->assertSame($settingsurl->out(false), $provider['settingsurl']);
+        $this->assertStringNotContainsString('/ai/configure.php', $provider['settingsurl']);
+
+        // The switch follows the state of the AI providers page.
+        $manager->enable_provider_instance($instance);
+        $provider = plugin_list_page::create()->export_for_template($PAGE->get_renderer('core'))['plugins'][0];
+        $this->assertTrue($provider['enabled']);
+        $this->assertTrue($provider['toggle']['checked']);
+        $this->assertSame(get_string('disableplugin', 'core_admin', $name), $provider['toggle']['label']);
     }
 }

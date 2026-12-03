@@ -455,7 +455,7 @@ final class consumption_sync_test extends \advanced_testcase {
     }
 
     /**
-     * A numeric userid (history written before 2.3.0) still maps as before, also when sent as a string.
+     * A numeric userid (history written before 2.2.2) still maps as before, also when sent as a string.
      */
     public function test_numeric_userid_still_maps(): void {
         $this->sync_userids([602 => 42, 603 => '43']);

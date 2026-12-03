@@ -16,15 +16,18 @@
 
 namespace aiprovider_datacurso\output;
 
+use aiprovider_datacurso\local\provider_settings;
+use aiprovider_datacurso\local\suite_plugins;
 use renderable;
 use templatable;
 use renderer_base;
 
 /**
- * Plugins tab of the provider reports: the Datacurso suite plugins with their state.
+ * Plugins tab of the provider reports: the provider itself and the Datacurso suite plugins with their state.
  *
- * Provides the context for the aiprovider_datacurso/plugin_list_page template. The rows come from
- * \aiprovider_datacurso\local\suite_plugins::get_overview().
+ * Provides the context for the aiprovider_datacurso/plugin_list_page template. On the site, the first row is the
+ * provider ({@see provider_settings::get_overview_row()}) and the others come from
+ * {@see suite_plugins::get_overview()}.
  *
  * @package    aiprovider_datacurso
  * @category   output
@@ -50,10 +53,20 @@ class plugin_list_page implements renderable, templatable {
     }
 
     /**
+     * The tab of this site: the provider first, then the suite plugins.
+     *
+     * @return self
+     */
+    public static function create(): self {
+        return new self(array_merge([provider_settings::get_overview_row()], suite_plugins::get_overview()));
+    }
+
+    /**
      * Export data for the Mustache template.
      *
-     * Each row gains `linktitle`, the accessible name of the moodle.org link, and, for installed plugins,
-     * `toggle`: the context of the core/toggle switch that enables or disables the plugin from the tab.
+     * Each row gains `linktitle`, the accessible name of the moodle.org link, and, for installed plugins (unless the
+     * row sets `toggleable` to false), `toggle`: the context of the core/toggle switch that enables or disables the
+     * plugin from the tab.
      * The switch label follows the state ("Enable X" / "Disable X") as in the core AI tables.
      *
      * @param renderer_base $output The renderer instance.
@@ -63,8 +76,10 @@ class plugin_list_page implements renderable, templatable {
         $plugins = [];
         foreach (array_values($this->plugins) as $row) {
             $row['linktitle'] = get_string('pluginlink_title', 'aiprovider_datacurso', $row['name']);
-            $row['hastoggle'] = $row['installed'];
-            if ($row['installed']) {
+            // A row may opt out of the switch (the provider without an instance has nothing to switch).
+            $row['hastoggle'] = $row['installed'] && ($row['toggleable'] ?? true);
+            unset($row['toggleable']);
+            if ($row['hastoggle']) {
                 $row['toggle'] = self::toggle_context($row['component'], $row['name'], $row['enabled']);
             }
             $plugins[] = $row;

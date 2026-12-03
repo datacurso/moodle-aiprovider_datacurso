@@ -16,7 +16,8 @@
 
 /**
  * Settings of one Datacurso suite plugin: "Enabled", its credit limit and request limit, and the fields of the
- * plugin's extension.
+ * plugin's extension; or of the provider itself (component aiprovider_datacurso): only its credit limit, as on the
+ * 4.5 line. Its license key stays in the provider instance form, linked from this page.
  *
  * @package    aiprovider_datacurso
  * @category   admin
@@ -26,6 +27,7 @@
 
 use aiprovider_datacurso\form\plugin_settings_form;
 use aiprovider_datacurso\local\plugin_settings;
+use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\suite_plugins;
 
 require('../../../../config.php');
@@ -36,8 +38,9 @@ $context = context_system::instance();
 require_login();
 plugin_settings::require_manage_capability();
 plugin_settings_form::require_suite_plugin($component);
+$isprovider = provider_settings::is_provider($component);
 
-$pluginname = get_string(suite_plugins::get($component)['namestring'], 'aiprovider_datacurso');
+$pluginname = suite_plugins::get_display_name($component);
 $returnurl = new moodle_url('/ai/provider/datacurso/admin/report_sections.php', ['tab' => 'pluginslist']);
 
 $PAGE->set_context($context);
@@ -70,18 +73,32 @@ $form->set_data(plugin_settings_form::current_data($component));
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('pluginsettings_title', 'aiprovider_datacurso', $pluginname));
-if (!plugin_settings_form::has_limit_settings()) {
-    // The limits are kept in the enabled provider instance: without one only "Enabled" can be saved.
+$haslimits = plugin_settings_form::has_limit_settings();
+if (!$haslimits) {
+    // The limits are kept in the enabled provider instance: without one only "Enabled" can be saved, and the provider
+    // itself has nothing else to save.
+    $noinstance = $isprovider ? 'pluginsettings_provider_noinstance' : 'pluginsettings_noinstance';
     echo $OUTPUT->notification(
-        get_string('pluginsettings_noinstance', 'aiprovider_datacurso', (object) [
+        get_string($noinstance, 'aiprovider_datacurso', (object) [
             'url' => (new moodle_url('/admin/settings.php', ['section' => 'aiprovider']))->out(),
         ]),
         \core\output\notification::NOTIFY_WARNING
+    );
+}
+if ($isprovider && $haslimits) {
+    // The license key of the provider is not on this page: it stays in the instance form.
+    echo $OUTPUT->notification(
+        get_string('pluginsettings_provider_licensekey', 'aiprovider_datacurso', (object) [
+            'url' => provider_settings::get_instance_url()->out(),
+        ]),
+        \core\output\notification::NOTIFY_INFO
     );
 }
 $warning = plugin_settings_form::get_limit_warning($component);
 if ($warning !== null) {
     echo $OUTPUT->notification($warning, \core\output\notification::NOTIFY_WARNING);
 }
-$form->display();
+if (!$isprovider || $haslimits) {
+    $form->display();
+}
 echo $OUTPUT->footer();

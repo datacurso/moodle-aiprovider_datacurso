@@ -23,8 +23,8 @@ use aiprovider_datacurso\provider;
  *
  * On Moodle 5.x the limits are not plugin settings: they are stored in the configuration of the provider instance
  * ("Site administration > AI > AI providers > Datacurso"), which is where the limiter and the consumer plugins read
- * them. They are edited on the settings page of each plugin (plugins list) and, for the provider's own text and image
- * actions, in the instance form. This class gives the rest of the plugin the same API the Moodle 4.5 line has, so
+ * them. They are edited on the settings page of each plugin and of the provider itself (plugins list); the instance
+ * form only carries them in hidden fields. This class gives the rest of the plugin the same API the Moodle 4.5 line has, so
  * {@see request_limiter} and {@see limit_consistency} are identical on both lines.
  *
  * Two independent limits exist per service (the id of a suite plugin, or `aiprovider_datacurso` itself):

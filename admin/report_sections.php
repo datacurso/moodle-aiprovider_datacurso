@@ -125,7 +125,7 @@ switch ($tab) {
     case 'pluginslist':
         // Datacurso suite plugins with their install status, their state in the provider and a link to
         // their settings page here.
-        $page = new \aiprovider_datacurso\output\plugin_list_page(\aiprovider_datacurso\local\suite_plugins::get_overview());
+        $page = \aiprovider_datacurso\output\plugin_list_page::create();
         echo $OUTPUT->render($page);
         break;
 }
