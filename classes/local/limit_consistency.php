@@ -78,10 +78,12 @@ class limit_consistency {
      * Warning text for the saved limits of a service.
      *
      * @param string $serviceid Service id.
-     * @return string|null The text, or null when the service has no request limit, a limit is off or they do not contradict.
+     * @return string|null The text, or null when the service has no request limit, counts flows, a limit is off or
+     *         they do not contradict.
      */
     public static function get_warning(string $serviceid): ?string {
-        if (!request_limiter::is_supported($serviceid)) {
+        // A limit that counts flows, not requests, cannot be compared with the credits of a request.
+        if (!request_limiter::is_supported($serviceid) || in_array($serviceid, request_limit_defaults::FLOW_COUNTED, true)) {
             return null;
         }
         $credit = limit_settings::get_credit_settings($serviceid);

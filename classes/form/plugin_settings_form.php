@@ -21,7 +21,7 @@ use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\plugin_settings_extension;
 use aiprovider_datacurso\local\provider_settings;
-use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\request_limit_defaults;
 use aiprovider_datacurso\local\suite_plugins;
 use aiprovider_datacurso\provider;
 
@@ -33,14 +33,18 @@ require_once($CFG->libdir . '/formslib.php');
  * Settings of one suite plugin, or of the provider itself, in the provider (native moodleform).
  *
  * Every suite plugin gets, in this order: the "Enabled" field, its credit limit (enable, credits per window, window and
- * estimated credits per action), its request limit (enable, requests per window and window; only the services in
- * {@see request_limiter::SUPPORTED_SERVICES}) and, when the plugin ships a settings extension
+ * estimated credits per action), its request limit (enable, requests per window and window; on by default, with the
+ * values of {@see request_limit_defaults}, until a choice is saved) and, when the plugin ships a settings extension
  * (`\<component>\aiprovider\settings_extension`), a section of its own with the fields, validation and saving of
  * that extension.
  *
- * The provider itself (`aiprovider_datacurso`, {@see provider_settings}) gets only its credit limit: its license key
- * lives on the main settings page, it has no "Enabled" field (its switch in the plugins list changes the real state of
- * the AI provider), no request limit and no extension.
+ * Two services have a request limit for each of two kinds of flow, so their page has two request limit sections: the
+ * provider (text and summaries, images) and Course Creator AI (courses, activities). Each one is a counter, and the
+ * fields of the additional counter carry its suffix (`requestlimit_image_limit`).
+ *
+ * The provider itself (`aiprovider_datacurso`, {@see provider_settings}) gets its credit limit and its request limit
+ * (for the Moodle core AI actions): its license key lives on the main settings page, it has no "Enabled" field (its
+ * switch in the plugins list changes the real state of the AI provider) and no extension.
  *
  * Custom data: `component` (string), the Frankenstyle name of the plugin, which is also its service id.
  *
@@ -73,8 +77,8 @@ class plugin_settings_form extends \moodleform {
         }
 
         $this->add_credit_limit_fields($mform);
-        if (request_limiter::is_supported($this->get_component())) {
-            $this->add_request_limit_fields($mform);
+        foreach (request_limit_defaults::counters_of($this->get_component()) as $counterid) {
+            $this->add_request_limit_fields($mform, $counterid);
         }
 
         $extension = $this->get_extension();
@@ -168,40 +172,63 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Add the request limit section: enable, requests per window and window.
+     * Prefix of the fields of a counter: `requestlimit` for the main counter of the component, and the id of the
+     * counter minus the component for the additional ones (`requestlimit_image`).
+     *
+     * @param string $counterid Counter id.
+     * @param string $component Component the counter belongs to.
+     * @return string
+     */
+    public static function request_field_prefix(string $counterid, string $component): string {
+        return 'requestlimit' . substr($counterid, strlen($component));
+    }
+
+    /**
+     * Add the request limit section of a counter: enable, requests per window and window.
      *
      * @param \MoodleQuickForm $mform Form to add the fields to.
+     * @param string $counterid Counter id.
      * @return void
      */
-    private function add_request_limit_fields(\MoodleQuickForm $mform): void {
+    private function add_request_limit_fields(\MoodleQuickForm $mform, string $counterid): void {
+        $component = $this->get_component();
+        $prefix = self::request_field_prefix($counterid, $component);
+        $extra = substr($counterid, strlen($component));
+
         $mform->addElement(
             'header',
-            'requestlimit_header',
-            get_string('pluginsettings_requestlimit_heading', 'aiprovider_datacurso')
+            "{$prefix}_header",
+            get_string('pluginsettings_requestlimit_heading' . $extra, 'aiprovider_datacurso')
         );
-        $mform->setExpanded('requestlimit_header', true);
-        $mform->addElement(
-            'static',
-            'requestlimit_desc',
-            '',
-            get_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso')
-        );
+        $mform->setExpanded("{$prefix}_header", true);
 
-        $mform->addElement('advcheckbox', 'requestlimit_enable', get_string('requestlimit_enable', 'aiprovider_datacurso'));
-        $mform->setType('requestlimit_enable', PARAM_INT);
-        $mform->addHelpButton('requestlimit_enable', 'requestlimit_enable', 'aiprovider_datacurso');
+        $default = request_limit_defaults::get($counterid);
+        $defaulttext = get_string('requestlimit_defaultvalue', 'aiprovider_datacurso', (object) [
+            'limit' => $default['limit'],
+            'windowvalue' => $default['windowvalue'],
+            'windowunit' => get_string($default['windowunit'], 'aiprovider_datacurso'),
+        ]);
+        $description = get_string('pluginsettings_requestlimit_desc', 'aiprovider_datacurso') . ' ' . $defaulttext;
+        if (in_array($counterid, request_limit_defaults::FLOW_COUNTED, true)) {
+            $description .= ' ' . get_string('pluginsettings_requestlimit_flows', 'aiprovider_datacurso');
+        }
+        $mform->addElement('static', "{$prefix}_desc", '', $description);
+
+        $mform->addElement('advcheckbox', "{$prefix}_enable", get_string('requestlimit_enable', 'aiprovider_datacurso'));
+        $mform->setType("{$prefix}_enable", PARAM_INT);
+        $mform->addHelpButton("{$prefix}_enable", 'requestlimit_enable', 'aiprovider_datacurso');
 
         $mform->addElement(
             'text',
-            'requestlimit_limit',
+            "{$prefix}_limit",
             get_string('requestlimit_limit', 'aiprovider_datacurso'),
             ['size' => 8]
         );
-        $mform->setType('requestlimit_limit', PARAM_INT);
-        $mform->addHelpButton('requestlimit_limit', 'requestlimit_limit', 'aiprovider_datacurso');
-        $mform->hideIf('requestlimit_limit', 'requestlimit_enable');
+        $mform->setType("{$prefix}_limit", PARAM_INT);
+        $mform->addHelpButton("{$prefix}_limit", 'requestlimit_limit', 'aiprovider_datacurso');
+        $mform->hideIf("{$prefix}_limit", "{$prefix}_enable");
 
-        $this->add_window_group($mform, 'requestlimit', 'requestlimit_window');
+        $this->add_window_group($mform, $prefix, 'requestlimit_window');
     }
 
     /**
@@ -251,12 +278,14 @@ class plugin_settings_form extends \moodleform {
                 $errors["creditperaction[{$key}]"] = $invalid;
             }
         }
-        $supported = request_limiter::is_supported($this->get_component());
-        if ($supported && isset($data['requestlimit_limit']) && (int) $data['requestlimit_limit'] < 1) {
-            $errors['requestlimit_limit'] = $invalid;
-        }
-        if ($supported && isset($data['requestlimit_windowvalue']) && (int) $data['requestlimit_windowvalue'] < 1) {
-            $errors['requestlimit_windowgroup'] = $invalid;
+        foreach (request_limit_defaults::counters_of($this->get_component()) as $counterid) {
+            $prefix = self::request_field_prefix($counterid, $this->get_component());
+            if (isset($data["{$prefix}_limit"]) && (int) $data["{$prefix}_limit"] < 1) {
+                $errors["{$prefix}_limit"] = $invalid;
+            }
+            if (isset($data["{$prefix}_windowvalue"]) && (int) $data["{$prefix}_windowvalue"] < 1) {
+                $errors["{$prefix}_windowgroup"] = $invalid;
+            }
         }
 
         $extension = $this->get_extension();
@@ -331,13 +360,14 @@ class plugin_settings_form extends \moodleform {
             'creditlimit_windowunit' => $credit['windowunit'],
             'creditperaction' => $credit['credit'],
         ];
-        if (request_limiter::is_supported($component)) {
-            $requests = limit_settings::get_request_settings($component);
+        foreach (request_limit_defaults::counters_of($component) as $counterid) {
+            $prefix = self::request_field_prefix($counterid, $component);
+            $requests = limit_settings::get_request_settings($counterid);
             $data += [
-                'requestlimit_enable' => $requests['enable'],
-                'requestlimit_limit' => $requests['limit'],
-                'requestlimit_windowvalue' => $requests['windowvalue'],
-                'requestlimit_windowunit' => $requests['windowunit'],
+                "{$prefix}_enable" => $requests['enable'],
+                "{$prefix}_limit" => $requests['limit'],
+                "{$prefix}_windowvalue" => $requests['windowvalue'],
+                "{$prefix}_windowunit" => $requests['windowunit'],
             ];
         }
         $extension = self::extension_of($component);
@@ -350,10 +380,9 @@ class plugin_settings_form extends \moodleform {
     /**
      * Save the state of a plugin, its two limits and the values of its extension.
      *
-     * For the provider itself only the credit limit is saved: its enabled state is never touched here, and a submitted
+     * For the provider itself only its two limits are saved: its enabled state is never touched here, and a submitted
      * license key is ignored, because the license key is set only on the main settings page.
-     * A submission without the fields of a limit leaves that limit as it is. The request limit is only saved for the
-     * services that support it.
+     * A submission without the fields of a limit leaves that limit as it is.
      *
      * @param string $component Frankenstyle component name of a suite plugin or of the provider.
      * @param \stdClass $data Submitted data from get_data().
@@ -379,15 +408,15 @@ class plugin_settings_form extends \moodleform {
             array_merge($credit['credit'], (array) ($data->creditperaction ?? []))
         );
 
-        if (request_limiter::is_supported($component)) {
-            $requests = limit_settings::get_request_settings($component);
+        foreach (request_limit_defaults::counters_of($component) as $counterid) {
+            $prefix = self::request_field_prefix($counterid, $component);
+            $requests = limit_settings::get_request_settings($counterid);
             limit_settings::save_request_settings(
-                $component,
-                property_exists($data, 'requestlimit_enable')
-                    ? !empty($data->requestlimit_enable) : (bool) $requests['enable'],
-                (int) ($data->requestlimit_limit ?? $requests['limit']),
-                (int) ($data->requestlimit_windowvalue ?? $requests['windowvalue']),
-                (string) ($data->requestlimit_windowunit ?? $requests['windowunit'])
+                $counterid,
+                property_exists($data, "{$prefix}_enable") ? !empty($data->{"{$prefix}_enable"}) : (bool) $requests['enable'],
+                (int) ($data->{"{$prefix}_limit"} ?? $requests['limit']),
+                (int) ($data->{"{$prefix}_windowvalue"} ?? $requests['windowvalue']),
+                (string) ($data->{"{$prefix}_windowunit"} ?? $requests['windowunit'])
             );
         }
 

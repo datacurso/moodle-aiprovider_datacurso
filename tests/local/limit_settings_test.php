@@ -140,14 +140,47 @@ final class limit_settings_test extends \advanced_testcase {
     }
 
     /**
-     * Without saved values the request limit is off, with a limit of 10 requests per hour ready to be switched on.
+     * Without saved values the request limit is on, with the documented default of the service.
      */
     public function test_request_settings_defaults(): void {
         $this->resetAfterTest();
 
         $this->assertSame(
-            ['enable' => 0, 'limit' => 10, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            ['enable' => 1, 'limit' => 5, 'windowvalue' => 1, 'windowunit' => 'hours'],
             limit_settings::get_request_settings('local_socialcert')
+        );
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 30, 'windowvalue' => 1, 'windowunit' => 'days'],
+            limit_settings::get_request_settings('local_forum_ai')
+        );
+    }
+
+    /**
+     * A stored choice wins over the default, value by value: an explicit "off" stays off and a stored limit keeps the
+     * default window.
+     */
+    public function test_stored_request_settings_win_over_the_defaults(): void {
+        $this->resetAfterTest();
+
+        set_config('ratelimit_local_socialcert_requests_enable', 0, 'aiprovider_datacurso');
+        $this->assertSame(0, limit_settings::get_request_settings('local_socialcert')['enable']);
+
+        set_config('ratelimit_local_forum_ai_requests_limit', 7, 'aiprovider_datacurso');
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 7, 'windowvalue' => 1, 'windowunit' => 'days'],
+            limit_settings::get_request_settings('local_forum_ai')
+        );
+    }
+
+    /**
+     * A counter that has no default stays off and nothing breaks.
+     */
+    public function test_a_counter_without_default_is_off(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            ['enable' => 0, 'limit' => 10, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            limit_settings::get_request_settings('local_unknown')
         );
     }
 

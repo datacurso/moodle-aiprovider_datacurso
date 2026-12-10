@@ -200,7 +200,7 @@ the `aiprovider/datacurso:manageconfig` capability.
 
 The first row of the **Plugins** tab is the **Datacurso AI Provider** itself. Its switch enables or disables the
 provider, the same state as `Site administration > General > AI > AI providers` (it also needs `moodle/site:config`),
-and its **Settings** link opens the credit limit of the provider's own text and image actions. The license key is set
+and its **Settings** link opens the credit limit and the request limit of the provider's own text and image actions. The license key is set
 only on the settings page of the provider (`Site administration > General > AI > AI providers > Datacurso`). On a new site the provider is disabled, like any other AI provider, until an administrator enables it.
 
 On the settings page of a plugin, the fields the plugin adds itself (for example the AI service of Jedomi) are in a
@@ -213,11 +213,50 @@ reached first blocks the request:
   Each service also declares how many credits each of its actions consumes; the provider sends that value to the token
   manager (`X-RateLimit-MaxPerAction`) so it can stop a request that would exceed the limit. It only declares the
   consumption of an action: the real charge is still calculated by the token manager. A credit limit of 0 is unlimited.
-- **Request limit** (Share Certificate AI only for now). The requests a user can send in the window (off by default, 10 per hour once enabled, at least 1).
-  Moodle counts them before each request is sent, under a lock, so simultaneous requests of one user cannot exceed it.
-  Every request counts, even one that later fails. When the limit is reached the request is not sent and the user sees the
-  same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited. If the
-  counter cannot be locked the request is refused. The request limit stays in Moodle and is not sent to the services.
+- **Request limit.** The requests a user can send in the window. It is **on by default for every suite service**, with
+  the documented value of the table below, so a site that configured nothing is already protected and nothing errors.
+  Moodle counts the requests before each one is sent, under a lock, so simultaneous requests of one user cannot exceed
+  the limit (MindFree report 5: 61 of 61 simultaneous requests used to reach the service with the limit off). Every
+  request counts, even one that later fails. When the limit is reached the request is not sent and the user sees the
+  same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited, and neither
+  are the privacy requests (`/privacy/...`): a deletion of personal data is never blocked. If the counter cannot be
+  locked the request is refused. The request limit stays in Moodle and is not sent to the services.
+
+  | Plugin | Default | What counts |
+  |---|---|---|
+  | Share Certificate AI (`local_socialcert`) | 5 per hour | each request |
+  | Ratings AI (`local_datacurso_ratings`) | 10 per hour | each request |
+  | Life story (`report_lifestory`) | 10 per hour | each request |
+  | Forum AI (`local_forum_ai`) | 30 per day | each request (automatic answers and grading) |
+  | Assignment AI (`local_assign_ai`) | 100 per hour | each request |
+  | Tutor AI (`local_dttutor`) | 10 per day | only the start of a conversation |
+  | Course Creator AI (`local_coursegen`) | 5 per day | only the start of a course |
+  | Course Creator AI, activities (`local_coursegen_activity`) | 20 per hour | only the start of an activity |
+  | Smart Rules AI (`local_coursedynamicrules`) | 200 per day | only the start of an activity, per user it is made for |
+  | Jedomi (`local_jedomi`) | 100 per day | one question: its follow-up rounds are marked by the plugin and do not count |
+  | Moodle AI actions, text and summaries (`aiprovider_datacurso`) | 10 per hour | each request |
+  | Moodle AI actions, images (`aiprovider_datacurso_image`) | 3 per hour | each request (an image costs about 26 times a text) |
+
+  The values are the starting point agreed for the suite; they are meant to be tuned per site. Why a limit at all and why
+  these units: without any limit, a logged-in user could send as many requests as they wanted (finding
+  `SOCIALCERT-SEC-002-RESIDUAL-002` of the MindFree report 5). Flows that need many internal requests (a course, a
+  conversation, a question with several rounds) are counted once, when they start, so a limit never cuts a flow in half.
+
+  **Change or turn it off.** On the settings page of each plugin (`Reports > Datacurso AI reports`, **Plugins** tab,
+  **Settings**), section **Request limit**: change the number and the window, or untick **Enable request limit** to turn
+  it off. The page always shows the value that applies. Until a choice is saved the default applies; a saved choice
+  (including "off") is never replaced by a later default. The same values live in the config names
+  `ratelimit_<service>_requests_enable|limit|window` of `aiprovider_datacurso`.
+
+  **The Moodle AI actions** (text, summaries, images) refuse with the same limit message in the response of the action
+  (`errorcode` 403 and the text with the retry time). Moodle 4.5 shows its own generic error in the editor and the course
+  assistant and ignores that text; the provider cannot change that.
+
+  **For plugin developers.** A refusal is a `\aiprovider_datacurso\local\request_limit_exceeded` exception (a
+  `moodle_exception` with the error code `error_ratelimit_exceeded`), raised before anything is sent; its `resetat`
+  property is the moment (unix time) the user may try again. A plugin whose flow needs several requests marks the ones
+  after the first, on its server side only, with `$client->mark_follow_up_of_counted_flow()`; the mark is honoured only
+  when the user already has a counted request in the current window. Never derive it from a browser parameter.
 
 When both are enabled and they contradict, the settings page warns (saving is still allowed): if the request limit allows
 more credits per window than the credit limit, the credit limit applies first once enough credits are spent; if it allows

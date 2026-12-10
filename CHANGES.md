@@ -1,3 +1,23 @@
+## [Unreleased]
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
+
+### Changed
+- **The request limit is on by default for every suite service (MindFree report 5, `SOCIALCERT-SEC-002-RESIDUAL-002` and `DTT-SEC-006-R1`)**
+  Until now the request limit existed only for Share Certificate AI and was off unless an administrator turned it on, so a user could send any number of simultaneous requests. Every suite service (`local_socialcert`, `local_datacurso_ratings`, `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `local_coursegen`, `local_coursedynamicrules`, `local_jedomi` and the provider's own Moodle AI actions) is now limited, and the limit is on when `ratelimit_{service}_requests_enable` was never stored, with the documented default of the new class `\aiprovider_datacurso\local\request_limit_defaults` (table in the README). An explicit choice still wins: a stored 0 turns the limit off and stored values replace the defaults one by one, so existing sites keep what they saved. Nothing errors when nothing is configured. `request_limiter::SUPPORTED_SERVICES` is removed; `is_supported()` now tells whether a counter has a default.
+- **Flows are counted by their start, not by every internal request**
+  Course Creator AI counts only `/course/init` (courses) and `/activity/init` (activities, in the new counter `local_coursegen_activity`), Smart Rules AI only `/activity/init`, and Tutor AI only `/chat/start/v2`; the reads, polls, uploads, feedback and replies of a flow already started do not consume and are never refused. A plugin can mark, on its server side, the rounds that follow a counted request with `datacurso_api_base::mark_follow_up_of_counted_flow()` (used by Jedomi so a question with tool rounds costs one); the mark is honoured only when the user already has a counted request in the window, so it never opens a flow for free.
+- **`/activity/` belongs to the calling plugin**
+  The routes `/activity/` are shared by Course Creator AI and Smart Rules AI and resolved to no service. They now resolve to the plugin named in the client (the `X-Plugin-Name` identity), so each has its own counter; this also lets their credit limit headers and audit log name the right service.
+- **The provider's own settings page has a request limit, with a separate counter for images**
+  The Moodle AI actions are limited (10 an hour for texts and summaries, 3 an hour for images, which cost about 26 times a text). The settings page of the provider and of Course Creator AI have one request limit section for each counter, and every page shows the default value that applies. The consistency warning is skipped for services that count flows.
+- **A refusal carries the retry time**
+  `\aiprovider_datacurso\local\request_limit_exceeded` (a `moodle_exception` with the code `error_ratelimit_exceeded`) is thrown, before anything is sent, with the moment to try again in `resetat`; the 403 `rate_limit_exceeded` answer of the service that carries `reset_at` raises it too.
+
+### Security
+- **Privacy requests are never limited**
+  Any path whose first or second segment is `privacy` (`/privacy/delete`, `/<service>/privacy/delete`) is outside the request limit, so a deletion of personal data can never be blocked by it.
+
 ## [1.10.1] - 2026-12-01
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

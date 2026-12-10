@@ -25,7 +25,8 @@ use aiprovider_datacurso\provider;
  *  - The credit limit (`ratelimit_{service}_enable|limit|window|creditperaction`) is sent to the Datacurso
  *    service, which counts the credits consumed once the AI answers.
  *  - The request limit (`ratelimit_{service}_requests_enable|limit|window`) never leaves Moodle: it is counted
- *    by {@see request_limiter} before each request is sent.
+ *    by {@see request_limiter} before each request is sent. It is ON by default with the values of
+ *    {@see request_limit_defaults} until the administrator stores a choice.
  *
  * The windows are JSON `{"value": int, "unit": "minutes|hours|days"}`. The config names and encodings of the
  * credit limit are the ones the former Configuration tab wrote, so existing sites keep their values.
@@ -38,7 +39,7 @@ class limit_settings {
     /** @var string[] Allowed window units. */
     public const UNITS = ['minutes', 'hours', 'days'];
 
-    /** @var int Request limit prefilled for a service. */
+    /** @var int Request limit of a counter that has no default (never applied while it is off). */
     public const DEFAULT_REQUEST_LIMIT = 10;
 
     /**
@@ -110,19 +111,36 @@ class limit_settings {
     }
 
     /**
-     * Request limit of a service as the settings form shows it.
+     * Request limit of a counter as it applies and as the settings form shows it.
      *
-     * @param string $serviceid Service id.
+     * Each value that was never stored takes the default of {@see request_limit_defaults}: the limit is ON by default
+     * for every counter that has one, and a stored value (an administrator's choice, including "off") always wins.
+     * A counter without a default stays off until it is configured.
+     *
+     * @param string $serviceid Counter id: the service id, or a counter of the service (see request_limit_defaults).
      * @return array{enable: int, limit: int, windowvalue: int, windowunit: string}
      */
     public static function get_request_settings(string $serviceid): array {
-        $storedlimit = get_config('aiprovider_datacurso', "ratelimit_{$serviceid}_requests_limit");
-        $limit = ($storedlimit === false || $storedlimit === '') ? self::DEFAULT_REQUEST_LIMIT : max(1, (int) $storedlimit);
+        $default = request_limit_defaults::get($serviceid);
 
-        [$windowvalue, $windowunit] = self::read_window("ratelimit_{$serviceid}_requests_window");
+        $storedlimit = get_config('aiprovider_datacurso', "ratelimit_{$serviceid}_requests_limit");
+        if ($storedlimit === false || $storedlimit === '') {
+            $limit = $default['limit'] ?? self::DEFAULT_REQUEST_LIMIT;
+        } else {
+            $limit = max(1, (int) $storedlimit);
+        }
+
+        [$windowvalue, $windowunit] = self::read_window(
+            "ratelimit_{$serviceid}_requests_window",
+            $default['windowvalue'] ?? 1,
+            $default['windowunit'] ?? 'hours'
+        );
+
+        $storedenable = get_config('aiprovider_datacurso', "ratelimit_{$serviceid}_requests_enable");
+        $enable = ($storedenable === false || $storedenable === '') ? $default !== null : (int) $storedenable === 1;
 
         return [
-            'enable' => (int) get_config('aiprovider_datacurso', "ratelimit_{$serviceid}_requests_enable") === 1 ? 1 : 0,
+            'enable' => $enable ? 1 : 0,
             'limit' => $limit,
             'windowvalue' => $windowvalue,
             'windowunit' => $windowunit,
@@ -187,12 +205,14 @@ class limit_settings {
      * Read a stored window.
      *
      * @param string $name Config name.
-     * @return array{0: int, 1: string} Window length and unit; one hour when nothing valid is stored.
+     * @param int $defaultvalue Window length used when nothing valid is stored.
+     * @param string $defaultunit Window unit used when nothing valid is stored.
+     * @return array{0: int, 1: string} Window length and unit; one hour unless the defaults say otherwise.
      */
-    private static function read_window(string $name): array {
+    private static function read_window(string $name, int $defaultvalue = 1, string $defaultunit = 'hours'): array {
         $window = json_decode((string) get_config('aiprovider_datacurso', $name), true);
-        $value = is_array($window) && (int) ($window['value'] ?? 0) > 0 ? (int) $window['value'] : 1;
-        $unit = is_array($window) && in_array(($window['unit'] ?? ''), self::UNITS, true) ? $window['unit'] : 'hours';
+        $value = is_array($window) && (int) ($window['value'] ?? 0) > 0 ? (int) $window['value'] : $defaultvalue;
+        $unit = is_array($window) && in_array(($window['unit'] ?? ''), self::UNITS, true) ? $window['unit'] : $defaultunit;
         return [$value, $unit];
     }
 

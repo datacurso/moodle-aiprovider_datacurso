@@ -220,7 +220,8 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->setAdminUser();
 
         $before = plugin_settings_form::current_data('local_socialcert');
-        $this->assertSame(0, $before['requestlimit_enable']);
+        $this->assertSame(1, $before['requestlimit_enable'], 'The request limit is on by default.');
+        $this->assertSame(5, $before['requestlimit_limit']);
         $this->assertSame(0, $before['creditlimit_enable']);
 
         plugin_settings_form::save('local_socialcert', (object) [
@@ -252,7 +253,7 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * Jedomi has the credit limit and no request limit; when Jedomi is installed, its extension fields stay next to them.
+     * Jedomi has the credit limit and the request limit; when Jedomi is installed, its extension fields stay next to them.
      *
      * The fields of an extension are covered without Jedomi by test_form_adds_extension_fields_and_validation, so the
      * Jedomi specific checks only run on sites where its extension class exists (CI installs the provider alone).
@@ -263,12 +264,13 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $hasjedomi = class_exists(\local_jedomi\aiprovider\settings_extension::class);
 
         $html = (new plugin_settings_form(null, ['component' => 'local_jedomi']))->render();
-        $this->assertStringNotContainsString('requestlimit', $html);
+        $this->assertStringContainsString('name="requestlimit_limit"', $html);
         $this->assertStringContainsString('name="creditperaction[chat]"', $html);
 
         $current = plugin_settings_form::current_data('local_jedomi');
         $this->assertArrayHasKey('creditlimit_limit', $current);
-        $this->assertArrayNotHasKey('requestlimit_limit', $current);
+        $this->assertSame(100, $current['requestlimit_limit']);
+        $this->assertSame('days', $current['requestlimit_windowunit']);
 
         plugin_settings_form::save('local_jedomi', (object) [
             'enabled' => 1,
@@ -282,8 +284,7 @@ final class plugin_settings_form_test extends \advanced_testcase {
         ]);
 
         $this->assertSame(7, limit_settings::get_credit_settings('local_jedomi')['limit']);
-        // The request limit is only for the supported services: nothing of it is saved here.
-        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_jedomi_requests_enable'));
+        $this->assertSame('7', get_config('aiprovider_datacurso', 'ratelimit_local_jedomi_requests_limit'));
 
         if ($hasjedomi) {
             $this->assertStringContainsString('name="ai_timeout"', $html);
@@ -337,24 +338,37 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * Only Share Certificate AI shows the request limit; the other plugins have the credit limit only.
+     * Every suite plugin shows the request limit; the provider and Course Creator AI show two sections, one for each
+     * counter they have.
      */
-    public function test_request_limit_section_only_for_the_supported_service(): void {
+    public function test_request_limit_section_for_every_service_and_extra_counters(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        $html = (new plugin_settings_form(null, ['component' => 'local_coursegen']))->render();
-        $this->assertStringContainsString('name="creditlimit_limit"', $html);
-        $this->assertStringNotContainsString('requestlimit', $html);
-        $this->assertArrayNotHasKey('requestlimit_enable', plugin_settings_form::current_data('local_coursegen'));
+        foreach (['local_coursegen', 'local_socialcert', 'local_dttutor', 'aiprovider_datacurso'] as $component) {
+            $html = (new plugin_settings_form(null, ['component' => $component]))->render();
+            $this->assertStringContainsString('name="creditlimit_limit"', $html, $component);
+            $this->assertStringContainsString('name="requestlimit_limit"', $html, $component);
+        }
 
-        plugin_settings_form::save('local_coursegen', (object) ['requestlimit_enable' => 1, 'requestlimit_limit' => 2]);
-        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_coursegen_requests_enable'));
+        $images = (new plugin_settings_form(null, ['component' => 'aiprovider_datacurso']))->render();
+        $this->assertStringContainsString('name="requestlimit_image_limit"', $images);
+        $activities = (new plugin_settings_form(null, ['component' => 'local_coursegen']))->render();
+        $this->assertStringContainsString('name="requestlimit_activity_limit"', $activities);
+        $this->assertStringNotContainsString('requestlimit_image', $activities);
 
-        $this->assertStringContainsString(
-            'name="requestlimit_limit"',
-            (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render()
-        );
+        $current = plugin_settings_form::current_data('aiprovider_datacurso');
+        $this->assertSame(10, $current['requestlimit_limit']);
+        $this->assertSame(3, $current['requestlimit_image_limit']);
+
+        plugin_settings_form::save('aiprovider_datacurso', (object) [
+            'requestlimit_image_enable' => 0,
+            'requestlimit_image_limit' => 2,
+        ]);
+        $this->assertSame('0', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_image_requests_enable'));
+        $this->assertSame('2', get_config('aiprovider_datacurso', 'ratelimit_aiprovider_datacurso_image_requests_limit'));
+        // The text counter was not submitted: it keeps its default, saved as the value that applies.
+        $this->assertSame(1, limit_settings::get_request_settings('aiprovider_datacurso')['enable']);
     }
 
     /**
@@ -422,9 +436,10 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
-     * The settings page of the provider holds only its credit limit: the license key lives on the main settings page.
+     * The settings page of the provider holds its credit limit and its request limits (texts, images); the license key lives on
+     * the main settings page.
      */
-    public function test_provider_form_shows_the_credit_limit_only(): void {
+    public function test_provider_form_shows_its_two_limits_and_no_license_key(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         set_config('licensekey', 'DC-CURRENT', 'aiprovider_datacurso');
@@ -446,18 +461,21 @@ final class plugin_settings_form_test extends \advanced_testcase {
             $order,
             static fn(string $name): bool => str_starts_with($name, 'header:')
         ));
-        $this->assertSame(['header:creditlimit_header'], $headers);
+        $this->assertSame(
+            ['header:creditlimit_header', 'header:requestlimit_header', 'header:requestlimit_image_header'],
+            $headers
+        );
         $this->assertNotContains('licensekey', $order);
         $this->assertNotContains('licensekey_desc', $order);
         $this->assertStringNotContainsString('licensekey', $html);
         $this->assertStringNotContainsString('DC-CURRENT', $html);
         $this->assertStringNotContainsString('name="enabled"', $html);
-        $this->assertStringNotContainsString('requestlimit', $html);
+        $this->assertStringContainsString('name="requestlimit_image_limit"', $html);
 
         $current = plugin_settings_form::current_data(provider_settings::COMPONENT);
         $this->assertArrayNotHasKey('licensekey', $current);
         $this->assertArrayNotHasKey('enabled', $current);
-        $this->assertArrayNotHasKey('requestlimit_enable', $current);
+        $this->assertSame(10, $current['requestlimit_limit']);
     }
 
     /**

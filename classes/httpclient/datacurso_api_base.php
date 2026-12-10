@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\transport_policy;
 
@@ -60,6 +61,9 @@ class datacurso_api_base {
 
     /** @var int|null User the requests are made for, when the consumer plugin names one. */
     protected $auditrelateduserid = null;
+
+    /** @var bool Whether the requests of this client continue a flow that was already counted by the request limit. */
+    private bool $followupofcountedflow = false;
 
     /**
      * Constructor.
@@ -131,6 +135,23 @@ class datacurso_api_base {
     }
 
     /**
+     * Say, from the server side, that the next requests of this client continue a flow the request limit already counted.
+     *
+     * A flow that needs several requests (for example the rounds an assistant makes to answer one question) must cost
+     * one request of the limit, not one for each round. The plugin counts the first round normally and marks the
+     * following ones with this method. The mark is only honoured while the user has a counted request in the current
+     * window, so it can never open a flow for free. It must come from the plugin's own state (its loop, the role of
+     * the last message) and never from a parameter the browser sends, because it lifts the limit for that request.
+     *
+     * @param bool $followup True to mark the following requests, false to count them again.
+     * @return static
+     */
+    public function mark_follow_up_of_counted_flow(bool $followup = true): static {
+        $this->followupofcountedflow = $followup;
+        return $this;
+    }
+
+    /**
      * Name of this client in the audit log, which also decides the fields it sends.
      *
      * @return string One of the request_audit::CLIENT_* constants.
@@ -154,7 +175,8 @@ class datacurso_api_base {
      * @return request_audit
      */
     private function create_request_audit(string $method, string $path, $payload): request_audit {
-        $service = ratelimiter::resolve_service_for_path($path) ?? $this->pluginidentity->get_component() ?? 'unknown';
+        $service = ratelimiter::resolve_service_for_path($path, $this->pluginidentity->get_component())
+            ?? $this->pluginidentity->get_component() ?? 'unknown';
         $relateduserid = $this->auditrelateduserid
             ?? request_audit::related_userid(is_array($payload) ? ($payload['userid'] ?? null) : null);
 
@@ -355,12 +377,15 @@ class datacurso_api_base {
 
         // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches the
         // caller as the same rate limit error the service gives when its credit limit is exceeded.
-        $resetat = request_limiter::consume_for_path($path, $this->get_limited_userid($payload));
+        $resetat = request_limiter::consume_for_path(
+            $path,
+            $this->get_limited_userid($payload),
+            null,
+            $this->pluginidentity->get_component(),
+            $this->followupofcountedflow
+        );
         if ($resetat > 0) {
-            $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', userdate(
-                $resetat,
-                get_string('strftimedatetime', 'langconfig')
-            ));
+            $e = new request_limit_exceeded($resetat);
             $audit->refused($e);
             throw $e;
         }
@@ -428,7 +453,7 @@ class datacurso_api_base {
         global $USER, $CFG;
 
         // Resolve the configured service for this path; null when the path is not mapped.
-        $serviceid = ratelimiter::resolve_service_for_path($path);
+        $serviceid = ratelimiter::resolve_service_for_path($path, $this->pluginidentity->get_component());
 
         $curl = $this->create_curl();
         $licenseheaders = ['License-Key: ' . $this->licensekey];
@@ -517,11 +542,11 @@ class datacurso_api_base {
             $detail = $decodedresponse['detail'] ?? '';
             if ($detail === 'rate_limit_exceeded') {
                 $resetat = (int)($decodedresponse['reset_at'] ?? 0);
-                $retryat = $resetat > 0
-                    ? userdate($resetat, get_string('strftimedatetime', 'langconfig'))
-                    : '';
                 debugging('Rate limit exceeded for this service', DEBUG_DEVELOPER);
-                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', $retryat);
+                if ($resetat > 0) {
+                    throw new request_limit_exceeded($resetat);
+                }
+                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', '');
             }
             if ($detail === 'tokens_not_sufficient') {
                 debugging('Not enough tokens to make this request', DEBUG_DEVELOPER);
