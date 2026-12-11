@@ -60,7 +60,12 @@ final class request_inflight_test extends \advanced_testcase {
              * @param string $licensekey License key.
              * @param fake_curl $fakecurl Fake transport.
              */
-            public function __construct(string $baseurl, string $licensekey, private fake_curl $fakecurl) {
+            public function __construct(
+                string $baseurl,
+                string $licensekey,
+                /** @var fake_curl Fake transport. */
+                private fake_curl $fakecurl
+            ) {
                 parent::__construct($baseurl, $licensekey);
             }
 
