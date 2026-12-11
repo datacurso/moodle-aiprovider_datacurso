@@ -289,7 +289,9 @@ not in the log.
 Every request to a Datacurso service travels over HTTPS with the certificate chain and the host name verified. A
 redirect answer is never followed, because it would hand the license key and the content to another host: the request
 fails instead. Requests to the AI services give up after 300 seconds, file downloads after 300 seconds and requests to
-the shop after 30 seconds; opening the connection may take up to 30 seconds.
+the shop after 30 seconds; opening the connection may take up to 30 seconds. The privacy routes (`/privacy/erase`,
+`/privacy/export` and `/chat/sessions/purge`) give up sooner, after 20 seconds, with 5 seconds to open the connection,
+because they run inside user deletions that the data privacy tool makes for many users in one cron run.
 
 Developers who run the services locally over plain HTTP can allow it by adding this line to `config.php`:
 
@@ -316,13 +318,83 @@ the same person on different sites cannot be matched.
 
 ### Deletion of user data
 
-When a Moodle user is deleted, the consumption records of that user already copied to the local history are unlinked
-from the account (they are attributed to nobody and stay in the totals of the site), and the pseudonym of that user is
-removed from the local cache, so records synchronised later are not linked to the account either. The course service is the only Datacurso service that stores
-data per user (generation requests with the pseudonym, consumption and the conversation state). It offers an erase
-operation by site, pseudonym and plugin, which the plugins that send it data invoke from their Privacy API; Smart Rules AI
-(`local_coursedynamicrules`) keeps a record of each request until the service confirms the erasure and retries until it
-does. The other services do not store the data they receive.
+Inside Moodle, the privacy API of the provider exports and deletes the rows of the user in the local tables
+`aiprovider_datacurso_consumption` and `aiprovider_datacurso_reqlimit`. When a Moodle user is deleted, the consumption
+records of that user already copied to the local history are unlinked from the account (they are attributed to nobody
+and stay in the totals of the site), and the pseudonym of that user is removed from the local cache, so records
+synchronised later are not linked to the account either.
+
+The provider also erases and exports the data the Datacurso services keep under the user's pseudonym, through
+`\aiprovider_datacurso\local\remote_privacy`. Its privacy API calls `erase()` for the user after the local rows are
+deleted, and adds the outcome of `export()` to the user's export, under the subfolder "Data kept by the Datacurso
+services" of the "Datacurso AI provider" folder, one entry per store. A remote failure never stops the local deletion;
+every remote call is recorded with the event `external_request_completed` described above.
+
+| Store | What it keeps per pseudonym | Erase and export | Retention |
+| --- | --- | --- | --- |
+| Course service (course-ai-v2) | The generation requests of `local_coursegen` and `local_coursedynamicrules` | Automatic. The provider calls `POST /api/v1/privacy/erase` and `POST /api/v1/privacy/export` once per plugin, by site, pseudonym and scope `user`. An erasure is confirmed by a follow-up export that must come back empty. The service only reaches data created with the license key of the request | Purged after 30 days by default |
+| AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. There is no export by user: the sessions can only be read by session id, which the AI tutor holds | 7 days from the last use of the session |
+| Token manager | The credit limit window and the consumption records (see below) | No privacy endpoint yet: requested from Datacurso support with the pseudonym | While the license exists |
+| Shop | The credit consumption ledger (service, action, credits, balance and date) | No privacy endpoint yet: requested from Datacurso support with the pseudonym | While the license exists |
+
+Nothing is sent when the site has no pseudonym secret (it never sent a pseudonym, so every store reports `nothing` and
+the secret is not created), when the provider is disabled or when there is no license key (the stores report
+`skipped`). The requests follow the transport rules above and do not carry the credit limit headers, so the services
+do not check the credit limit of the user on them. The AI services still check the license before the purge: a license without
+balance or with an inactive subscription is refused there, and the store then reports `failed`. Failed erasures are not
+retried automatically; run the data request again, or ask Datacurso support with the pseudonym.
+
+When a service does not answer (no connection, timeout) or answers with a server error (5xx), the provider stops calling
+that service for the rest of the PHP process (one cron run, one web request): its stores report `skipped` with the error
+`servicedown`, so a dead service does not stall the deletion of every other user. A refusal (4xx, such as a license
+not allowed) does not stop the calls.
+
+The data request still completes when a store was not handled, so check the logs: whenever a store that the provider
+can reach failed, was skipped or its erasure is unconfirmed, the event "Remote erasure or export of user data
+incomplete" (`\aiprovider_datacurso\event\remote_privacy_incomplete`) is logged in the system context (`Site
+administration > Reports > Logs`, filter by "Other" and the event name). Its related user is the Moodle user id, and its
+data lists, per store, only the status, the error code and the confirmation, never the pseudonym or any answer. The
+token manager and the shop, which are always `unsupported`, do not trigger it alone. To follow up, fix the cause (the
+error code says which: `servicedown`, `providerdisabled`, `invalidlicensekey`, `license_not_allowed`...) and run a new
+delete data request for the user, which is safe to repeat; if the user is already gone, or the store keeps failing, get
+the pseudonym with `cli/pseudonym.php --userid=<related user id>` and send it to Datacurso support.
+
+Other plugins of the suite can call the same operation from their own privacy API:
+
+```php
+$result = \core\di::get(\aiprovider_datacurso\local\remote_privacy::class)->erase($userid);
+foreach ($result->get_stores() as $store => $outcome) {
+    // $outcome['status']: erased, exported, nothing, unsupported, failed or skipped.
+    // $outcome['detail']: counts erased, exported data, or the support route and the pseudonym.
+    // $outcome['error']: error code of a failed or skipped store.
+    // $outcome['confirmation']: confirmed or unconfirmed for an erasure, else null.
+}
+$incomplete = $result->has_failures(); // A store failed, was skipped or is unconfirmed.
+```
+
+`export($userid)` returns the same structure, read-only. Neither method throws.
+
+The other routes of the AI services do not store the data they receive.
+
+The pseudonym of a user is deterministic and the site secret is never rotated, so the site can always recompute it,
+even after the user is deleted, and give Datacurso the exact value for a manual erasure or export request. There are
+two ways to get it:
+
+- **Privacy export.** The data export of a user (`Site administration > Users > Privacy and policies > Data requests`)
+  includes the pseudonym in the metadata of the "Datacurso AI provider" folder, with a note saying to quote it to
+  Datacurso support. Once the site has its pseudonym secret, every user's export includes the pseudonym, even when no
+  local row of the user is left, because the remote stores may still hold data under it.
+- **Command line.** For any user id, including a deleted user, an administrator can run:
+
+  ```bash
+  php ai/provider/datacurso/cli/pseudonym.php --userid=42
+  ```
+
+  It prints the 32-character pseudonym. It works from the id alone, with no user record needed.
+
+Neither path creates the pseudonym secret. A site without one has never sent a pseudonym to the services: the export
+then has no pseudonym, and the command line script says so and exits with an error. Ledger rows written by versions
+earlier than 1.6.0 hold the Moodle user id instead of the pseudonym.
 
 ### What the token manager service keeps per user
 
@@ -330,16 +402,48 @@ The request limit is counted in Moodle, in the table `aiprovider_datacurso_reqli
 number of requests and time of the last change). The privacy API exports and deletes it with the rest of the user's data.
 Nothing of it is sent to the services.
 
-The token manager service, which applies the per-user consumption limits and reports consumption to the shop, keeps one
-record (in its MongoDB collection `ratelimit`) per license key, site, user pseudonym and service, with the start of the current window, the credits used in it
-and the time of the last update. Records are written only while a consumption limit is enabled for the service, and they
-are kept while the license exists. For each request it forwards the user pseudonym, the action,
-the service, the credits and the cost detail to the consumption API of the shop.
+The token manager service applies the per-user consumption limits and reports consumption to the shop. Moodle does not
+call it directly: it receives the user pseudonym, the `site_id`, the service and the `X-RateLimit-*` values from the AI
+services. It keeps:
+
+- One record (in its MongoDB collection `ratelimit`) per license, site, user pseudonym and service, with the start of
+  the current window, the credits used in it and the time of the last update. Records are written only while a
+  consumption limit is enabled for the service. The license is stored as a digest of the license key, not the key
+  itself.
+- For requests that carry a request id (Jedomi), a consumption record with the service, the models, the usage, the
+  action, the costs, the `site_id` and the user pseudonym.
+
+Both are kept while the license exists. For each request it forwards the user pseudonym, the action, the service, the
+credits and the cost detail to the consumption API of the shop. The privacy metadata of the provider declares these
+fields as the external location `datacurso_token_manager`.
+
+### Credit limit coverage
+
+The per-user credit limit travels to the services as the headers `X-RateLimit-Enable`, `X-RateLimit-Limit`,
+`X-RateLimit-WindowSeconds` and `X-RateLimit-MaxPerAction`, only while the limit of the service is enabled with a limit
+and a window above zero. The service is resolved from the request path by `ratelimiter::resolve_service_for_path()`.
+
+The headers are sent by:
+
+- Every request, upload and raw request of the AI services and course service clients that goes through
+  `datacurso_api_base` on a path mapped to a service.
+- The core AI actions (text, summary and image generation, under `/provider/`).
+
+They are not sent by:
+
+- File downloads (`datacurso_api_base::download_file()`).
+- The download of a generated image by the image processor.
+- The chat stream that the browser opens directly to the AI services.
+- Requests of the AI services client on paths with no mapped service, such as `/cv/` and `/jobmatch/`.
+- The privacy routes `/privacy/erase`, `/privacy/export` and `/chat/sessions/purge`, so an erasure or export is never
+  refused because the user used up a limit. They are not counted by the request limit either.
 
 ### Retention and location
 
 - The request logs of the services are ephemeral: they are deleted every time the services are updated.
-- Token consumption is kept while the license exists.
+- Token consumption (token manager and shop) is kept while the license exists.
+- The course service purges the generation requests after 30 days by default.
+- The AI tutor chat sessions expire 7 days after their last use.
 - The assignment grading service processes submissions in memory and does not store them.
 - The language models are used in paid mode (Gemini API): the model provider does not use the data for training and
   keeps logs for about 55 days for abuse detection and legal compliance.

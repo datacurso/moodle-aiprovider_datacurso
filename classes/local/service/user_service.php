@@ -62,9 +62,11 @@ class user_service {
 
             $result = [];
             foreach ($users as $user) {
+                // Escaped here: the report autocomplete renders it as HTML ({{{label}}} in the core
+                // form_autocomplete templates, and appended to the select), and PARAM_TEXT only strips tags.
                 $result[] = [
                     'id' => $user->id,
-                    'fullname' => fullname($user),
+                    'fullname' => s(fullname($user)),
                 ];
             }
 
