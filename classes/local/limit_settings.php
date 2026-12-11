@@ -172,6 +172,35 @@ class limit_settings {
     }
 
     /**
+     * Whether a user may have only one request of a counter in flight (see request_inflight).
+     *
+     * On by default for every counter that has a default limit; a stored choice of the administrator always wins.
+     *
+     * @param string $serviceid Counter id.
+     * @return bool
+     */
+    public static function is_single_request_enabled(string $serviceid): bool {
+        $stored = get_config('aiprovider_datacurso', "ratelimit_{$serviceid}_requests_single");
+        if ($stored === false || $stored === '') {
+            return request_limit_defaults::has_counter($serviceid);
+        }
+        return (int) $stored === 1;
+    }
+
+    /**
+     * Store whether a user may have only one request of a counter in flight.
+     *
+     * No capability check: the caller decides who may change the configuration.
+     *
+     * @param string $serviceid Counter id.
+     * @param bool $enable Whether only one request at a time is allowed.
+     * @return void
+     */
+    public static function save_single_request(string $serviceid, bool $enable): void {
+        self::set_config_audited("ratelimit_{$serviceid}_requests_single", $enable ? 1 : 0);
+    }
+
+    /**
      * Length of a window in seconds.
      *
      * @param int $value Window length.

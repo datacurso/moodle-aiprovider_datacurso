@@ -221,6 +221,12 @@ reached first blocks the request:
   same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited, and neither
   are the privacy requests (`/privacy/...`): a deletion of personal data is never blocked. If the counter cannot be
   locked the request is refused. The request limit stays in Moodle and is not sent to the services.
+- **One request at a time.** A user can have only one counted request of a plugin in progress. Another one sent before
+  the first finishes is refused at once with "You already have a request in progress", before the request limit is counted
+  and before anything is sent, so it spends nothing. Without it, a script could send the whole allowance at the same
+  instant: with a limit of 100, 100 simultaneous requests would all pass. It is **on by default** and each plugin's settings
+  page has **One request at a time** to turn it off. The turn is per user and plugin, so other users and other plugins are
+  never blocked; follow-ups of a flow already counted, privacy requests and background tasks (cron) take no turn.
 
   | Plugin | Default | What counts |
   |---|---|---|

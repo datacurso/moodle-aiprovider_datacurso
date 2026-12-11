@@ -15,6 +15,8 @@
   `\aiprovider_datacurso\local\request_limit_exceeded` (a `moodle_exception` with the code `error_ratelimit_exceeded`) is thrown, before anything is sent, with the moment to try again in `resetat`; the 403 `rate_limit_exceeded` answer of the service that carries `reset_at` raises it too.
 
 ### Security
+- **One request at a time per user and plugin**
+  The request limit bounds how many requests a user sends in a window, but a script could still send the whole allowance at the same instant (with a limit of 100, 100 simultaneous requests all passed). While a counted request of a user is running, another one of the same user to the same counter is now refused at once with `\aiprovider_datacurso\local\request_in_progress` (code `error_request_in_progress`, a `request_limit_exceeded`), before the request limit is counted and before anything is sent, so it spends nothing. It is on by default for every counter and each plugin's settings page has **One request at a time** to turn it off. Follow-ups of a counted flow, privacy requests and background work (cli, cron, tasks) take no turn.
 - **Privacy requests are never limited**
   Any path whose first or second segment is `privacy` (`/privacy/delete`, `/<service>/privacy/delete`) is outside the request limit, so a deletion of personal data can never be blocked by it.
 

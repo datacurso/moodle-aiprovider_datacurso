@@ -229,6 +229,10 @@ class plugin_settings_form extends \moodleform {
         $mform->hideIf("{$prefix}_limit", "{$prefix}_enable");
 
         $this->add_window_group($mform, $prefix, 'requestlimit_window');
+
+        $mform->addElement('advcheckbox', "{$prefix}_single", get_string('requestlimit_single', 'aiprovider_datacurso'));
+        $mform->setType("{$prefix}_single", PARAM_INT);
+        $mform->addHelpButton("{$prefix}_single", 'requestlimit_single', 'aiprovider_datacurso');
     }
 
     /**
@@ -368,6 +372,7 @@ class plugin_settings_form extends \moodleform {
                 "{$prefix}_limit" => $requests['limit'],
                 "{$prefix}_windowvalue" => $requests['windowvalue'],
                 "{$prefix}_windowunit" => $requests['windowunit'],
+                "{$prefix}_single" => (int) limit_settings::is_single_request_enabled($counterid),
             ];
         }
         $extension = self::extension_of($component);
@@ -418,6 +423,9 @@ class plugin_settings_form extends \moodleform {
                 (int) ($data->{"{$prefix}_windowvalue"} ?? $requests['windowvalue']),
                 (string) ($data->{"{$prefix}_windowunit"} ?? $requests['windowunit'])
             );
+            if (property_exists($data, "{$prefix}_single")) {
+                limit_settings::save_single_request($counterid, !empty($data->{"{$prefix}_single"}));
+            }
         }
 
         $extension = self::extension_of($component);

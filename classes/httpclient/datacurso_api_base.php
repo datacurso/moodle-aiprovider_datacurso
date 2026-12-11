@@ -22,6 +22,8 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_in_progress;
+use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\transport_policy;
@@ -375,32 +377,41 @@ class datacurso_api_base {
             throw $e;
         }
 
-        // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches the
-        // caller as the same rate limit error the service gives when its credit limit is exceeded.
-        $resetat = request_limiter::consume_for_path(
-            $path,
-            $this->get_limited_userid($payload),
-            null,
-            $this->pluginidentity->get_component(),
-            $this->followupofcountedflow
-        );
-        if ($resetat > 0) {
-            $e = new request_limit_exceeded($resetat);
+        // A user has one counted request in flight per plugin: a second one sent meanwhile is refused here, before
+        // the request limit is counted, so it spends nothing and sends nothing.
+        $userid = $this->get_limited_userid($payload);
+        $component = $this->pluginidentity->get_component();
+        try {
+            $turn = request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
+        } catch (request_in_progress $e) {
             $audit->refused($e);
             throw $e;
         }
 
-        $httpstatus = 0;
         try {
-            $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
-            $result = $decode ? self::decode_json_body($response) : $response;
-        } catch (\Throwable $e) {
-            $audit->failed($e, $httpstatus);
-            throw $e;
-        }
-        $audit->succeeded($httpstatus);
+            // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches
+            // the caller as the same rate limit error the service gives when its credit limit is exceeded.
+            $resetat = request_limiter::consume_for_path($path, $userid, null, $component, $this->followupofcountedflow);
+            if ($resetat > 0) {
+                $e = new request_limit_exceeded($resetat);
+                $audit->refused($e);
+                throw $e;
+            }
 
-        return $result;
+            $httpstatus = 0;
+            try {
+                $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
+                $result = $decode ? self::decode_json_body($response) : $response;
+            } catch (\Throwable $e) {
+                $audit->failed($e, $httpstatus);
+                throw $e;
+            }
+            $audit->succeeded($httpstatus);
+
+            return $result;
+        } finally {
+            $turn?->release();
+        }
     }
 
     /**

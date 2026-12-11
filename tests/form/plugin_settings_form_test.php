@@ -253,6 +253,27 @@ final class plugin_settings_form_test extends \advanced_testcase {
     }
 
     /**
+     * "One request at a time" is on by default, is shown for every counter and keeps the administrator's choice.
+     */
+    public function test_one_request_at_a_time_is_on_by_default_and_can_be_turned_off(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->assertSame(1, plugin_settings_form::current_data('local_socialcert')['requestlimit_single']);
+        $coursegen = plugin_settings_form::current_data('local_coursegen');
+        $this->assertSame(1, $coursegen['requestlimit_single']);
+        $this->assertSame(1, $coursegen['requestlimit_activity_single']);
+
+        plugin_settings_form::save('local_socialcert', (object) ['enabled' => 1, 'requestlimit_single' => 0]);
+        $this->assertSame(0, plugin_settings_form::current_data('local_socialcert')['requestlimit_single']);
+        $this->assertSame(1, plugin_settings_form::current_data('local_socialcert')['requestlimit_enable']);
+
+        // A save that does not carry the field keeps the stored choice.
+        plugin_settings_form::save('local_socialcert', (object) ['enabled' => 1]);
+        $this->assertSame(0, plugin_settings_form::current_data('local_socialcert')['requestlimit_single']);
+    }
+
+    /**
      * Jedomi has the credit limit and the request limit; when Jedomi is installed, its extension fields stay next to them.
      *
      * The fields of an extension are covered without Jedomi by test_form_adds_extension_fields_and_validation, so the

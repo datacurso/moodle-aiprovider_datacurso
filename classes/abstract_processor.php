@@ -18,6 +18,8 @@ namespace aiprovider_datacurso;
 
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_in_progress;
+use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
@@ -127,12 +129,10 @@ abstract class abstract_processor extends process_base {
     protected function query_ai_api(): array {
         global $USER;
 
-        $licensekey = get_config('aiprovider_datacurso', 'licensekey');
+        $licensekey = (string) get_config('aiprovider_datacurso', 'licensekey');
         // The single outbound path of the processors: the body builders receive the site-scoped
         // pseudonym of the user, so the raw Moodle id never reaches the AI service.
         $userid = outbound_privacy::pseudonymise_userid_value($this->action->get_configuration('userid') ?? $USER->id);
-
-        $client = \core\di::get(http_client::class);
 
         // Forward the per-service rate-limit config so plugins-ai-server enforces the credit limit
         // for the provider's own actions (text/summary/image) and accumulates the window counter.
@@ -156,9 +156,52 @@ abstract class abstract_processor extends process_base {
             ];
         }
 
+        // A user has one counted request in flight: a second one sent meanwhile is refused before the request limit
+        // is counted, so it spends nothing and nothing leaves Moodle.
+        $limiteduserid = (int) ($this->action->get_configuration('userid') ?? $USER->id);
+        try {
+            $turn = request_inflight::enter($path, $limiteduserid);
+        } catch (request_in_progress $e) {
+            $audit->refused($e);
+            $this->apierrorcode = $e->errorcode;
+            return [
+                'success' => false,
+                'errorcode' => 403,
+                'errormessage' => $e->getMessage(),
+            ];
+        }
+
+        try {
+            return $this->send_counted_request($path, $limiteduserid, $userid, $licensekey, $ratelimitheaders, $audit);
+        } finally {
+            $turn?->release();
+        }
+    }
+
+    /**
+     * Count the request against the request limit and, when it is allowed, send it to the AI service.
+     *
+     * @param string $path Path of the endpoint.
+     * @param int $limiteduserid Moodle user the request limit counts.
+     * @param mixed $userid Pseudonym of the user sent to the service.
+     * @param string $licensekey License key.
+     * @param array $ratelimitheaders Credit limit headers for the service.
+     * @param request_audit $audit Audit record of the request.
+     * @return array Processed response data, either success or error.
+     */
+    private function send_counted_request(
+        string $path,
+        int $limiteduserid,
+        mixed $userid,
+        string $licensekey,
+        array $ratelimitheaders,
+        request_audit $audit
+    ): array {
+        $client = \core\di::get(http_client::class);
+
         // The per-user request limit is counted here, before anything is sent: a refusal reaches the caller as the
         // same rate limit error the service gives, and nothing leaves Moodle.
-        $resetat = request_limiter::consume_for_path($path, (int) ($this->action->get_configuration('userid') ?? $USER->id));
+        $resetat = request_limiter::consume_for_path($path, $limiteduserid);
         if ($resetat > 0) {
             $message = request_limiter::get_refusal_message($resetat);
             $audit->refused(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso'));

@@ -35,11 +35,12 @@ class request_limit_exceeded extends \moodle_exception {
      * Constructor.
      *
      * @param int $resetat Moment (unix time) the user may try again.
+     * @param string $errorcode Error code, a string of this plugin that may take the moment to try again.
      */
-    public function __construct(int $resetat) {
+    public function __construct(int $resetat, string $errorcode = 'error_ratelimit_exceeded') {
         $this->resetat = $resetat;
         parent::__construct(
-            'error_ratelimit_exceeded',
+            $errorcode,
             'aiprovider_datacurso',
             '',
             userdate($resetat, get_string('strftimedatetime', 'langconfig'))
