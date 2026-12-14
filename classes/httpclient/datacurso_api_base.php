@@ -580,8 +580,12 @@ class datacurso_api_base {
 
         $httpcode = $httpstatus;
         if ($httpcode == 429) {
-            throw service_refusal::from_too_many_requests($response);
+            $refusal = service_refusal::from_too_many_requests($response);
+            if ($refusal !== null) {
+                throw $refusal;
+            }
         }
+
         if ($httpcode == 403) {
             $decodedresponse = json_decode($response, true);
             $detail = $decodedresponse['detail'] ?? '';

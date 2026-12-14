@@ -268,8 +268,8 @@ abstract class abstract_processor extends process_base {
 
         // The service refuses with 429 when the user reached its request limit or has a request running: the same
         // messages and error codes as the limit counted on this site (a 403 here, like those).
-        if ($status === 429) {
-            $refusal = service_refusal::from_too_many_requests((string) $body);
+        $refusal = $status === 429 ? service_refusal::from_too_many_requests((string) $body) : null;
+        if ($refusal !== null) {
             $this->apierrorcode = $refusal->errorcode;
             return [
                 'success' => false,

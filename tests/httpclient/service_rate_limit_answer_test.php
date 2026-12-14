@@ -104,16 +104,17 @@ final class service_rate_limit_answer_test extends \advanced_testcase {
     }
 
     /**
-     * A 429 that is not one of the two reasons, or is not JSON, is the generic rate limit error.
+     * A 429 that is not one of the two reasons, or is not JSON, stays the generic HTTP error (Jedomi has its own 429).
      *
      * @dataProvider unknown_bodies_provider
      * @param string $body Body of the answer.
      */
-    public function test_unknown_429_is_the_generic_rate_limit_error(string $body): void {
+    public function test_unknown_429_stays_the_generic_http_error(string $body): void {
         $e = $this->send_and_catch($body);
 
         $this->assertInstanceOf(\moodle_exception::class, $e);
-        $this->assertSame('error_ratelimit_exceeded', $e->errorcode);
+        $this->assertSame('httperror', $e->errorcode);
+        $this->resetDebugging();
     }
 
     /**

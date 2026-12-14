@@ -38,9 +38,10 @@ final class service_refusal {
      * Exception for the body of a 429 answer.
      *
      * @param string $body Body of the answer; it is not trusted and may not be JSON.
-     * @return \moodle_exception request_in_progress, request_limit_exceeded, or the generic rate limit error.
+     * @return \moodle_exception|null request_in_progress or request_limit_exceeded, null for any other 429 (such as the
+     *         provider rate limit of Jedomi), which keeps the generic HTTP error.
      */
-    public static function from_too_many_requests(string $body): \moodle_exception {
+    public static function from_too_many_requests(string $body): ?\moodle_exception {
         $decoded = json_decode($body, true);
         $detail = is_array($decoded) ? ($decoded['detail'] ?? null) : null;
         $resetat = is_array($decoded) ? (int) ($decoded['reset_at'] ?? 0) : 0;
@@ -54,7 +55,7 @@ final class service_refusal {
         if ($detail === self::REASON_LIMIT) {
             return new request_limit_exceeded(time() + request_inflight::RETRY_AFTER);
         }
-        return new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', '');
+        return null;
     }
 
     /**
