@@ -156,6 +156,50 @@ final class process_generate_text_test extends \advanced_testcase {
     }
 
     /**
+     * A 429 of the service for the request limit gives the same message as the limit counted on the site.
+     */
+    public function test_429_request_limit_gives_the_message_of_the_site_limit(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $resetat = time() + 3600;
+
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_limit_exceeded', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_limit_exceeded($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
+     * A 429 of the service for a request already running gives the message of the in-flight turn of the site.
+     */
+    public function test_429_request_in_progress_gives_the_message_of_the_site_turn(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $resetat = time() + 5;
+
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_in_progress', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_in_progress($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
      * A 403 credit exhaustion rejection surfaces the actionable localized message.
      *
      * MDL-UNIT-011: error handling (insufficient credits).

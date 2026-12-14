@@ -21,6 +21,7 @@ use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\request_in_progress;
 use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
 use core_ai\process_base;
@@ -264,6 +265,18 @@ abstract class abstract_processor extends process_base {
         $body = $response->getBody()->getContents();
 
         $decoded = !empty($body) ? json_decode($body) : null;
+
+        // The service refuses with 429 when the user reached its request limit or has a request running: the same
+        // messages and error codes as the limit counted on this site (a 403 here, like those).
+        if ($status === 429) {
+            $refusal = service_refusal::from_too_many_requests((string) $body);
+            $this->apierrorcode = $refusal->errorcode;
+            return [
+                'success' => false,
+                'errorcode' => 403,
+                'errormessage' => $refusal->getMessage(),
+            ];
+        }
 
         // Actionable 403 rejections (same handling as datacurso_api_base for the other plugins):
         // rate limit exceeded (with the retry time), credits exhausted and license not allowed.

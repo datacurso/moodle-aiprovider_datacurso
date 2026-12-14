@@ -27,6 +27,7 @@ use aiprovider_datacurso\local\request_in_progress;
 use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 
 require_once($CFG->libdir . '/filelib.php');
@@ -573,6 +574,9 @@ class datacurso_api_base {
         }
 
         $httpcode = $httpstatus;
+        if ($httpcode == 429) {
+            throw service_refusal::from_too_many_requests($response);
+        }
         if ($httpcode == 403) {
             $decodedresponse = json_decode($response, true);
             $detail = $decodedresponse['detail'] ?? '';
