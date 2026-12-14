@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\httpclient;
 
 use aiprovider_datacurso\local\limit_settings;
+use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limiter;
 use core_ai\aiactions\generate_text;
 use GuzzleHttp\Handler\MockHandler;
@@ -57,24 +58,27 @@ final class request_limit_enforcement_test extends \advanced_testcase {
      * Build a plugin client whose transport is the given fake cURL wrapper.
      *
      * @param fake_curl $curl Transport double.
+     * @param string|null $component Frankenstyle name of the plugin the client acts for.
      * @return datacurso_api_base
      */
-    private function make_client(fake_curl $curl): datacurso_api_base {
-        return new class ('https://example.invalid', 'test-key', $curl) extends datacurso_api_base {
+    private function make_client(fake_curl $curl, ?string $component = null): datacurso_api_base {
+        return new class ('https://example.invalid', 'test-key', $curl, $component) extends datacurso_api_base {
             /**
              * Constructor.
              *
              * @param string $baseurl Base URL.
              * @param string $licensekey License key.
              * @param fake_curl $fakecurl Transport double.
+             * @param string|null $component Plugin the client acts for.
              */
             public function __construct(
                 string $baseurl,
                 string $licensekey,
                 /** @var fake_curl Transport double. */
-                private fake_curl $fakecurl
+                private fake_curl $fakecurl,
+                ?string $component
             ) {
-                parent::__construct($baseurl, $licensekey);
+                parent::__construct($baseurl, $licensekey, $component);
             }
 
             #[\Override]
@@ -110,6 +114,115 @@ final class request_limit_enforcement_test extends \advanced_testcase {
             $this->assertStringContainsString(userdate(time(), '%Y'), $e->getMessage());
         }
         $this->assertCount(2, $curl->calls, 'A refused request must not reach the transport.');
+    }
+
+    /**
+     * With nothing configured the limit applies: the request after the documented limit is refused and never reaches the
+     * transport.
+     */
+    public function test_default_limit_refuses_the_next_request_before_the_client_is_called(): void {
+        $this->setUser($this->getDataGenerator()->create_user());
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_enable'));
+
+        $curl = new fake_curl();
+        foreach (range(1, 5) as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $client = $this->make_client($curl);
+        foreach (range(1, 5) as $unused) {
+            $this->assertSame(['ok' => true], $client->request('POST', '/certificate/answer', []));
+        }
+
+        try {
+            $client->request('POST', '/certificate/answer', []);
+            $this->fail('The sixth request must be refused.');
+        } catch (request_limit_exceeded $e) {
+            $this->assertSame('error_ratelimit_exceeded', $e->errorcode);
+            $this->assertGreaterThan(time(), $e->resetat);
+        }
+        $this->assertCount(5, $curl->calls, 'The refused request must not reach the transport.');
+    }
+
+    /**
+     * Course Creator AI counts the start of a course only, and its activities and Smart Rules AI have counters of their
+     * own although they share the `/activity/` routes.
+     */
+    public function test_flows_and_the_shared_activity_routes_are_counted_by_caller(): void {
+        $this->setUser($this->getDataGenerator()->create_user());
+        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_coursegen_activity', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_coursedynamicrules', true, 1, 1, 'days');
+
+        $curl = new fake_curl();
+        foreach (range(1, 12) as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $coursegen = $this->make_client($curl, 'local_coursegen');
+        $rules = $this->make_client($curl, 'local_coursedynamicrules');
+
+        $coursegen->request('POST', '/course/init', []);
+        $coursegen->request('POST', '/activity/init', []);
+        $rules->request('POST', '/activity/init', []);
+        // Reads, polls and feedback of started flows never consume.
+        foreach (['/course/state/1', '/course/result/1', '/course/feedback'] as $path) {
+            $coursegen->request('POST', $path, []);
+        }
+        $coursegen->request('POST', '/activity/feedback', []);
+        $rules->request('POST', '/activity/result/1', []);
+        $this->assertCount(8, $curl->calls);
+
+        foreach ([[$coursegen, '/course/init'], [$coursegen, '/activity/init'], [$rules, '/activity/init']] as [$client, $path]) {
+            try {
+                $client->request('POST', $path, []);
+                $this->fail("A second $path must be refused.");
+            } catch (request_limit_exceeded $e) {
+                $this->assertSame('error_ratelimit_exceeded', $e->errorcode);
+            }
+        }
+        $this->assertCount(8, $curl->calls);
+    }
+
+    /**
+     * A privacy request goes out even when the service limit is exhausted: a deletion is never blocked.
+     */
+    public function test_a_privacy_request_is_never_refused(): void {
+        $this->setUser($this->getDataGenerator()->create_user());
+        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
+        $curl = new fake_curl();
+        foreach (range(1, 4) as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $client = $this->make_client($curl, 'local_coursegen');
+        $client->request('POST', '/course/init', []);
+
+        $client->request('POST', '/privacy/delete', []);
+        $client->request('POST', '/privacy/delete', []);
+        $client->request('POST', '/privacy/export', []);
+        $this->assertCount(4, $curl->calls);
+    }
+
+    /**
+     * A plugin can mark the rounds that follow a counted request; they pass and cost nothing. The mark is only honoured
+     * after something was counted.
+     */
+    public function test_a_marked_follow_up_does_not_consume(): void {
+        $this->setUser($this->getDataGenerator()->create_user());
+        limit_settings::save_request_settings('local_jedomi', true, 1, 1, 'days');
+        $curl = new fake_curl();
+        foreach (range(1, 5) as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $client = $this->make_client($curl);
+
+        $client->mark_follow_up_of_counted_flow();
+        $client->request('POST', '/jedomi/v1/chat/completions', []);
+        $client->request('POST', '/jedomi/v1/chat/completions', []);
+        $client->request('POST', '/jedomi/v1/chat/completions', []);
+        $this->assertCount(3, $curl->calls);
+
+        $client->mark_follow_up_of_counted_flow(false);
+        $this->expectException(request_limit_exceeded::class);
+        $client->request('POST', '/jedomi/v1/chat/completions', []);
     }
 
     /**
@@ -220,18 +333,18 @@ final class request_limit_enforcement_test extends \advanced_testcase {
         return new class (new \aiprovider_datacurso\provider(), $action) extends \aiprovider_datacurso\process_generate_text {
             #[\Override]
             protected function get_endpoint(): UriInterface {
-                return new Uri('https://example.invalid/certificate/chat/completions');
+                return new Uri('https://example.invalid/provider/chat/completions');
             }
         };
     }
 
     /**
-     * The core AI actions are refused (here on a route of the supported service, as the provider's own routes have no
-     * request limit) after the limit, without sending the request.
+     * The core AI actions are refused after the limit, without sending the request, and the user gets the limit
+     * message with the moment to try again.
      */
     public function test_processor_refuses_after_the_limit_without_sending(): void {
         $this->setUser($this->getDataGenerator()->create_user());
-        limit_settings::save_request_settings('local_socialcert', true, 1, 1, 'days');
+        limit_settings::save_request_settings('aiprovider_datacurso', true, 1, 1, 'days');
         $sent = 0;
         $this->set_mock_http([$this->ok_response(), $this->ok_response()], $sent);
 
@@ -243,38 +356,47 @@ final class request_limit_enforcement_test extends \advanced_testcase {
         $this->assertFalse($second->get_success());
         $this->assertSame(403, $second->get_errorcode());
         $this->assertStringContainsString('exceeded', $second->get_errormessage());
+        $this->assertStringContainsString(userdate(time() + DAYSECS, '%Y'), $second->get_errormessage());
         $this->assertSame(1, $sent, 'A refused request must not be sent.');
     }
 
     /**
-     * With the request limit off the processor sends every request, as before.
+     * With nothing configured the core AI actions are limited by the documented default (10 an hour), and an explicit
+     * "off" lifts it.
      */
-    public function test_processor_is_unlimited_by_default(): void {
+    public function test_processor_uses_the_default_limit_and_honours_an_explicit_off(): void {
         $this->setUser($this->getDataGenerator()->create_user());
         $sent = 0;
-        $this->set_mock_http([$this->ok_response(), $this->ok_response(), $this->ok_response()], $sent);
+        $this->set_mock_http(array_map(fn() => $this->ok_response(), range(1, 20)), $sent);
 
-        for ($i = 0; $i < 3; $i++) {
+        for ($i = 0; $i < 10; $i++) {
             $this->assertTrue($this->make_processor()->process()->get_success());
         }
-        $this->assertSame(3, $sent);
+        $this->assertSame(10, $sent);
+        $refused = $this->make_processor()->process();
+        $this->assertFalse($refused->get_success());
+        $this->assertSame(403, $refused->get_errorcode());
+        $this->assertSame(10, $sent, 'The request after the default limit must not be sent.');
+
+        limit_settings::save_request_settings('aiprovider_datacurso', false, 10, 1, 'hours');
+        $this->assertTrue($this->make_processor()->process()->get_success());
+        $this->assertSame(11, $sent);
     }
 
     /**
-     * A service without the request limit is never limited, even if its configuration says otherwise.
+     * A service whose limit the administrator turned off is not limited on either path.
      */
-    public function test_unsupported_services_are_not_limited_on_either_path(): void {
+    public function test_an_explicit_off_is_not_limited_on_either_path(): void {
         $this->setUser($this->getDataGenerator()->create_user());
-        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
-        limit_settings::save_request_settings('aiprovider_datacurso', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_coursegen', false, 1, 1, 'days');
         $curl = new fake_curl();
         foreach (range(1, 3) as $unused) {
             $curl->enqueue('{"ok":true}');
         }
-        $client = $this->make_client($curl);
-        $client->request('POST', '/course/execute', []);
-        $client->request('POST', '/course/execute', []);
-        $client->request('POST', '/course/execute', []);
+        $client = $this->make_client($curl, 'local_coursegen');
+        $client->request('POST', '/course/init', []);
+        $client->request('POST', '/course/init', []);
+        $client->request('POST', '/course/init', []);
         $this->assertCount(3, $curl->calls);
     }
 }

@@ -129,17 +129,18 @@ final class request_limiter_test extends \advanced_testcase {
         $this->assertSame(0, request_limiter::consume('local_forum_ai', (int) $user->id, 1002));
         $this->assertSame(0, request_limiter::consume('local_forum_ai', (int) $user->id, 1003));
         $this->assertGreaterThan(0, request_limiter::consume('local_forum_ai', (int) $user->id, 1004));
-        // A service without the limit enabled is unlimited.
+        // Another service keeps its own counter, which is on by default with a higher limit.
         $this->assertSame(0, request_limiter::consume('local_dttutor', (int) $user->id, 1005));
     }
 
     /**
-     * With the limit off (the default) nothing is counted.
+     * With the limit explicitly turned off nothing is counted.
      */
     public function test_disabled_limit_is_unlimited_and_stores_nothing(): void {
         global $DB;
         $this->resetAfterTest();
         $user = $this->getDataGenerator()->create_user();
+        limit_settings::save_request_settings(self::SERVICE, false, 1, 1, 'hours');
 
         for ($i = 0; $i < 20; $i++) {
             $this->assertSame(0, request_limiter::consume(self::SERVICE, (int) $user->id, 1000 + $i));
@@ -172,6 +173,7 @@ final class request_limiter_test extends \advanced_testcase {
 
         $this->assertSame(0, request_limiter::consume_for_path('/certificate/generate', (int) $user->id, 1000));
         $this->assertGreaterThan(0, request_limiter::consume_for_path('/certificate/other', (int) $user->id, 1001));
+        // Another service has its own counter, on by default with a higher limit.
         $this->assertSame(0, request_limiter::consume_for_path('/forum/summary', (int) $user->id, 1002));
         $this->assertSame(0, request_limiter::consume_for_path('/unmapped/path', (int) $user->id, 1003));
     }
@@ -226,21 +228,198 @@ final class request_limiter_test extends \advanced_testcase {
     }
 
     /**
-     * Only Share Certificate AI offers the request limit; the outbound paths never limit another service, even when
-     * its configuration says otherwise.
+     * Every suite service is limited on the outbound paths, with its own default, even when nothing was configured.
      */
-    public function test_only_the_supported_services_are_limited_on_the_outbound_paths(): void {
+    public function test_every_suite_service_is_limited_by_default(): void {
         $this->resetAfterTest();
         $user = $this->getDataGenerator()->create_user();
+        $now = 1000;
 
-        $this->assertSame(['local_socialcert'], request_limiter::SUPPORTED_SERVICES);
         $this->assertTrue(request_limiter::is_supported('local_socialcert'));
-        $this->assertFalse(request_limiter::is_supported('local_coursegen'));
+        $this->assertTrue(request_limiter::is_supported('local_coursegen'));
+        $this->assertFalse(request_limiter::is_supported('local_unknown'));
         $this->assertFalse(request_limiter::is_supported(null));
 
-        $this->enable_limit('local_coursegen', 1);
-        for ($i = 0; $i < 3; $i++) {
-            $this->assertSame(0, request_limiter::consume_for_path('/course/execute', (int) $user->id, 1000 + $i));
+        // Path of a request that counts, and the limit documented for its service.
+        $cases = [
+            'local_socialcert' => ['/certificate/answer', 5],
+            'local_datacurso_ratings' => ['/rating/query', 10],
+            'report_lifestory' => ['/story/analysis', 10],
+            'local_forum_ai' => ['/forum/chat/v2', 30],
+            'local_assign_ai' => ['/assign/answer', 100],
+            'local_dttutor' => ['/chat/start/v2', 10],
+            'local_coursegen' => ['/course/init', 5],
+            'local_coursedynamicrules' => ['/activity/init', 200, 'local_coursedynamicrules'],
+            'local_jedomi' => ['/jedomi/v1/chat/completions', 100],
+            'aiprovider_datacurso' => ['/provider/chat/completions', 10],
+        ];
+        foreach ($cases as $service => $case) {
+            [$path, $limit] = $case;
+            $caller = $case[2] ?? null;
+            for ($i = 0; $i < $limit; $i++) {
+                $this->assertSame(
+                    0,
+                    request_limiter::consume_for_path($path, (int) $user->id, $now + $i, $caller),
+                    "$service request " . ($i + 1)
+                );
+            }
+            $this->assertGreaterThan(
+                0,
+                request_limiter::consume_for_path($path, (int) $user->id, $now + $limit, $caller),
+                "$service must refuse the request after $limit"
+            );
         }
+    }
+
+    /**
+     * Nothing is stored when the administrator configured nothing, and an explicit "off" still turns the limit off.
+     */
+    public function test_default_on_without_config_and_explicit_off_is_honoured(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        $this->assertFalse(get_config('aiprovider_datacurso', 'ratelimit_local_socialcert_requests_enable'));
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame(0, request_limiter::consume_for_path('/certificate/answer', (int) $user->id, 1000 + $i));
+        }
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/certificate/answer', (int) $user->id, 1010));
+
+        set_config('ratelimit_local_socialcert_requests_enable', 0, 'aiprovider_datacurso');
+        for ($i = 0; $i < 20; $i++) {
+            $this->assertSame(0, request_limiter::consume_for_path('/certificate/answer', (int) $user->id, 1020 + $i));
+        }
+    }
+
+    /**
+     * Only the start of a flow counts for Course Creator AI and Tutor AI; the other requests of the flow never do.
+     */
+    public function test_only_flow_starts_count_for_coursegen_and_dttutor(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_dttutor', true, 1, 1, 'days');
+
+        $this->assertSame(0, request_limiter::consume_for_path('/course/init', (int) $user->id, 1000, 'local_coursegen'));
+        // Whatever else the flow asks for does not consume, and is never refused.
+        $followups = [
+            '/course/feedback', '/course/result/abc', '/course/state/abc', '/course/sillabus/upload',
+            '/context/upload-model-context',
+        ];
+        foreach ($followups as $path) {
+            for ($i = 0; $i < 3; $i++) {
+                $refused = request_limiter::consume_for_path($path, (int) $user->id, 1001 + $i, 'local_coursegen');
+                $this->assertSame(0, $refused, $path);
+            }
+        }
+        // A second course is refused.
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/course/init', (int) $user->id, 1010, 'local_coursegen'));
+
+        $this->assertSame(0, request_limiter::consume_for_path('/chat/start/v2', (int) $user->id, 1000));
+        foreach (['/chat/messages/append/v2', '/chat/session/abc', '/provider/chat/completions'] as $path) {
+            for ($i = 0; $i < 3; $i++) {
+                $refused = request_limiter::consume_for_path($path, (int) $user->id, 1001 + $i, 'local_dttutor');
+                $this->assertSame(0, $refused, $path);
+            }
+        }
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/chat/start/v2', (int) $user->id, 1010));
+    }
+
+    /**
+     * The routes of `/activity/` belong to the plugin that calls them, and each one has its own counter.
+     */
+    public function test_activity_routes_are_split_by_the_calling_component(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        limit_settings::save_request_settings('local_coursegen_activity', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_coursedynamicrules', true, 1, 1, 'days');
+        $id = (int) $user->id;
+
+        $this->assertSame('local_coursegen_activity', request_limiter::resolve_counter('/activity/init', 'local_coursegen'));
+        $this->assertSame(
+            'local_coursedynamicrules',
+            request_limiter::resolve_counter('/activity/init', 'local_coursedynamicrules')
+        );
+        $this->assertNull(request_limiter::resolve_counter('/activity/init'));
+        $this->assertNull(request_limiter::resolve_counter('/activity/init', 'local_forum_ai'));
+
+        $this->assertSame(0, request_limiter::consume_for_path('/activity/init', $id, 1000, 'local_coursegen'));
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/activity/init', $id, 1001, 'local_coursegen'));
+        // Smart Rules AI is not affected by what Course Creator AI used, and the other way round.
+        $this->assertSame(0, request_limiter::consume_for_path('/activity/init', $id, 1002, 'local_coursedynamicrules'));
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/activity/init', $id, 1003, 'local_coursedynamicrules'));
+        // The rest of an activity flow does not count for either.
+        $this->assertSame(0, request_limiter::consume_for_path('/activity/feedback', $id, 1004, 'local_coursegen'));
+        $this->assertSame(0, request_limiter::consume_for_path('/activity/result/x', $id, 1005, 'local_coursedynamicrules'));
+    }
+
+    /**
+     * A privacy path is never limited, even when the limit of the service is exhausted.
+     */
+    public function test_privacy_paths_are_never_limited(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        limit_settings::save_request_settings('local_coursegen', true, 1, 1, 'days');
+        limit_settings::save_request_settings('local_socialcert', true, 1, 1, 'days');
+        $id = (int) $user->id;
+        $this->assertSame(0, request_limiter::consume_for_path('/course/init', $id, 1000, 'local_coursegen'));
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/course/init', $id, 1001, 'local_coursegen'));
+
+        foreach (['/privacy/delete', '/privacy/export', '/course/privacy/delete', '/certificate/privacy/delete'] as $path) {
+            $this->assertNull(request_limiter::resolve_counter($path, 'local_coursegen'), $path);
+            for ($i = 0; $i < 3; $i++) {
+                $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1002 + $i, 'local_coursegen'), $path);
+            }
+        }
+    }
+
+    /**
+     * The provider counts the images of the core AI actions apart from texts and summaries.
+     */
+    public function test_provider_images_have_their_own_counter(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        $id = (int) $user->id;
+
+        $this->assertSame('aiprovider_datacurso', request_limiter::resolve_counter('/provider/chat/completions'));
+        $this->assertSame('aiprovider_datacurso_image', request_limiter::resolve_counter('/provider/images/generations'));
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->assertSame(0, request_limiter::consume_for_path('/provider/images/generations', $id, 1000 + $i));
+        }
+        $this->assertGreaterThan(0, request_limiter::consume_for_path('/provider/images/generations', $id, 1010));
+        // Texts have their own, untouched, counter.
+        $this->assertSame(0, request_limiter::consume_for_path('/provider/chat/completions', $id, 1011));
+    }
+
+    /**
+     * A follow-up of a flow that was already counted does not count again, but only after something was counted: the
+     * mark never opens a flow for free.
+     */
+    public function test_a_follow_up_does_not_count_but_never_starts_a_flow(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        $id = (int) $user->id;
+        limit_settings::save_request_settings('local_jedomi', true, 2, 1, 'days');
+        $path = '/jedomi/v1/chat/completions';
+
+        // The mark without a counted request counts as the start of a flow.
+        $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1000, null, true));
+        $this->assertSame(1, (int) $DB->get_field('aiprovider_datacurso_reqlimit', 'requests', ['userid' => $id]));
+
+        // The follow-up rounds of that question do not consume.
+        for ($i = 0; $i < 6; $i++) {
+            $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1001 + $i, null, true));
+        }
+        $this->assertSame(1, (int) $DB->get_field('aiprovider_datacurso_reqlimit', 'requests', ['userid' => $id]));
+
+        // A second question counts; the third is refused, and its rounds still go through only for the counted one.
+        $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1010));
+        $this->assertGreaterThan(0, request_limiter::consume_for_path($path, $id, 1011));
+        $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1012, null, true));
+
+        // Once the window ended, a follow-up has nothing counted before it and counts as a start.
+        $this->assertSame(0, request_limiter::consume_for_path($path, $id, 1000 + DAYSECS + 5, null, true));
+        $this->assertSame(1, (int) $DB->get_field('aiprovider_datacurso_reqlimit', 'requests', ['userid' => $id]));
     }
 }
