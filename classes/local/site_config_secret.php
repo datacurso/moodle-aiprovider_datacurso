@@ -1,0 +1,106 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace aiprovider_datacurso\local;
+
+/**
+ * The signing secret of the site, shared once with the token manager to sign the configuration of the site.
+ *
+ * It is 32 random bytes kept as 64 hexadecimal characters in the plugin configuration (`config_signing_secret`),
+ * created the first time it is needed. It travels once, in the first registration of a license (see
+ * {@see site_config_body}), never in a header, and it is never logged, exported or printed: it is written with
+ * set_config() without the audit trail and no message of this plugin includes it.
+ *
+ * @package    aiprovider_datacurso
+ * @copyright  2026 Datacurso
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+final class site_config_secret {
+    /** @var string Plugin the configuration belongs to. */
+    private const PLUGIN = 'aiprovider_datacurso';
+
+    /** @var string Config holding the secret. */
+    public const SECRET = 'config_signing_secret';
+
+    /** @var string Config holding the fingerprint of the license the secret was delivered for. */
+    public const REGISTERED = 'config_signing_registered';
+
+    /**
+     * Whether the site already has a signing secret.
+     *
+     * @return bool
+     */
+    public static function exists(): bool {
+        return self::is_well_formed(get_config(self::PLUGIN, self::SECRET));
+    }
+
+    /**
+     * The secret of the site, created on first use.
+     *
+     * @return string 64 lowercase hexadecimal characters.
+     */
+    public static function get_or_create(): string {
+        $stored = get_config(self::PLUGIN, self::SECRET);
+        if (self::is_well_formed($stored)) {
+            return (string) $stored;
+        }
+        $secret = bin2hex(random_bytes(32));
+        set_config(self::SECRET, $secret, self::PLUGIN);
+        unset_config(self::REGISTERED, self::PLUGIN);
+        return $secret;
+    }
+
+    /**
+     * Whether the token manager already has the secret for a license.
+     *
+     * @param string $licensekey License key.
+     * @return bool
+     */
+    public static function is_registered(string $licensekey): bool {
+        $stored = (string) get_config(self::PLUGIN, self::REGISTERED);
+        return $stored !== '' && hash_equals($stored, self::fingerprint($licensekey));
+    }
+
+    /**
+     * Remember that the token manager received the secret for a license.
+     *
+     * @param string $licensekey License key.
+     * @return void
+     */
+    public static function mark_registered(string $licensekey): void {
+        set_config(self::REGISTERED, self::fingerprint($licensekey), self::PLUGIN);
+    }
+
+    /**
+     * Digest of a license key, so the key itself is not stored a second time.
+     *
+     * @param string $licensekey License key.
+     * @return string
+     */
+    private static function fingerprint(string $licensekey): string {
+        return hash('sha256', $licensekey);
+    }
+
+    /**
+     * Whether a stored value has the shape of a secret.
+     *
+     * @param mixed $value Stored value.
+     * @return bool
+     */
+    private static function is_well_formed(mixed $value): bool {
+        return is_string($value) && preg_match('/^[0-9a-f]{64}$/', $value) === 1;
+    }
+}
