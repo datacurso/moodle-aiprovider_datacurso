@@ -532,13 +532,18 @@ class datacurso_api_base {
         if ($this->sends_timezone($path)) {
             $defaultpayload['timezone'] = \core_date::get_user_timezone();
         }
+        if (!$this->adds_identity_fields($path)) {
+            $defaultpayload = [];
+        }
         switch (strtoupper($method)) {
             case 'GET':
                 $response = $curl->get($url, $payload, $options);
                 break;
             case 'POST':
                 $payload = array_merge($payload, $defaultpayload);
-                $response = $curl->post($url, json_encode($payload, JSON_UNESCAPED_UNICODE), $options);
+                $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+                $options['CURLOPT_HTTPHEADER'] = array_merge($options['CURLOPT_HTTPHEADER'], $this->get_body_headers($path, $json));
+                $response = $curl->post($url, $json, $options);
                 break;
             case 'PUT':
                 $payload = array_merge($payload, $defaultpayload);
@@ -621,6 +626,29 @@ class datacurso_api_base {
         }
 
         return (string) $response;
+    }
+
+    /**
+     * Whether the site, user, language and timezone fields are added to the body of a request to a path.
+     *
+     * True for every route. A client whose body is signed byte for byte, and fixed by its contract, turns it off.
+     *
+     * @param string $path Relative endpoint.
+     * @return bool
+     */
+    protected function adds_identity_fields(string $path): bool {
+        return true;
+    }
+
+    /**
+     * Headers that depend on the exact body of a POST request, such as its signature.
+     *
+     * @param string $path Relative endpoint.
+     * @param string $body Exact bytes of the body that is sent.
+     * @return string[] Header lines, none by default.
+     */
+    protected function get_body_headers(string $path, string $body): array {
+        return [];
     }
 
     /**
