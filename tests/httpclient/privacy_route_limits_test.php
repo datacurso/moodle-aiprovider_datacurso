@@ -118,6 +118,6 @@ final class privacy_route_limits_test extends \advanced_testcase {
         $this->assertTrue(datacurso_api_base::is_privacy_path('/privacy/erase'));
         $this->assertTrue(datacurso_api_base::is_privacy_path('privacy/export'));
         $this->assertFalse(datacurso_api_base::is_privacy_path('/chat/v2/start'));
-        $this->assertFalse(datacurso_api_base::is_privacy_path('/privacy/erase/other'));
+        $this->assertTrue(datacurso_api_base::is_privacy_path('/forum/privacy/delete'));
     }
 }

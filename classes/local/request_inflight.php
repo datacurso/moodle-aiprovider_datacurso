@@ -63,7 +63,7 @@ class request_inflight {
         ?string $callercomponent = null,
         bool $followup = false
     ): ?request_turn {
-        if ($userid <= 0 || $followup || self::is_background()) {
+        if ($userid <= 0 || $followup || self::is_background() || privacy_routes::is_privacy_path($path)) {
             return null;
         }
         $counterid = request_limiter::resolve_counter($path, $callercomponent);

@@ -13,6 +13,8 @@
   The Moodle AI actions are limited (10 an hour for texts and summaries, 3 an hour for images, which cost about 26 times a text). The settings page of the provider and of Course Creator AI have one request limit section for each counter, and every page shows the default value that applies. The consistency warning is skipped for services that count flows.
 - **A refusal carries the retry time**
   `\aiprovider_datacurso\local\request_limit_exceeded` (a `moodle_exception` with the code `error_ratelimit_exceeded`) is thrown, before anything is sent, with the moment to try again in `resetat`; the 403 `rate_limit_exceeded` answer of the service that carries `reset_at` raises it too.
+- **One rule says which routes are privacy routes**
+  The request limit (PR 99) matched `/privacy/...` and `/<service>/privacy/...` with a pattern, and the privacy timeouts and credit headers (PR 100) matched an exact list, so the two could disagree. The new `\aiprovider_datacurso\local\privacy_routes::is_privacy_path()` is the only rule: the union of the pattern and the exact `/chat/sessions/purge`. The request limiter, the in-flight turn, the `X-RateLimit-*` headers, the transport timeouts and `datacurso_api_base::is_privacy_path()` all call it. Backed by `privacy_routes_test`
 
 ### Security
 - **One request at a time per user and plugin**

@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\privacy_routes;
 use aiprovider_datacurso\local\request_in_progress;
 use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
@@ -48,15 +49,6 @@ class datacurso_api_base {
     private const TIMEZONE_PATH_PREFIXES = [
         request_audit::CLIENT_AI_SERVICES => ['/cv/', '/jobmatch/'],
     ];
-
-    /**
-     * Routes that erase or export the data of a user (see \aiprovider_datacurso\local\remote_privacy).
-     *
-     * They are never held back by the request limit and never carry the credit limit headers: the
-     * service would check the credit window of the user named in the body, and a privacy request must
-     * not be refused because that user used up the limit of the service the data belongs to.
-     */
-    private const PRIVACY_PATHS = ['/privacy/erase', '/privacy/export', '/chat/sessions/purge'];
 
     /** @var string $baseurl The base URL for Datacurso API requests */
     protected $baseurl;
@@ -91,13 +83,17 @@ class datacurso_api_base {
     }
 
     /**
-     * Whether a path is a privacy route, which no limit holds back.
+     * Whether a path is a privacy route, which no limit holds back (see {@see privacy_routes}).
+     *
+     * Privacy routes (see \aiprovider_datacurso\local\remote_privacy) are never held back by the request limit and
+     * never carry the credit limit headers: the service would check the credit window of the user named in the
+     * body, and a privacy request must not be refused because that user used up the limit of its service.
      *
      * @param string $path Endpoint path, relative to the base URL of the client.
      * @return bool
      */
     public static function is_privacy_path(string $path): bool {
-        return in_array('/' . ltrim(request_audit::strip_query($path), '/'), self::PRIVACY_PATHS, true);
+        return privacy_routes::is_privacy_path($path);
     }
 
     /**
@@ -402,7 +398,7 @@ class datacurso_api_base {
         $component = $this->pluginidentity->get_component();
         $privacy = self::is_privacy_path($path);
         try {
-            $turn = $privacy ? null : request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
+            $turn = request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
         } catch (request_in_progress $e) {
             $audit->refused($e);
             throw $e;

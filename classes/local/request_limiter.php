@@ -64,7 +64,7 @@ class request_limiter {
     /**
      * Counter a request is counted in, or null when the request does not count.
      *
-     * - A privacy path (`/privacy/...`, or `/<service>/privacy/...`) never counts, whatever the service.
+     * - A privacy path (see {@see privacy_routes}) never counts, whatever the service.
      * - The service is the one of the path; `/activity/` belongs to the calling plugin (Course Creator AI or Smart Rules
      *   AI), and a `/provider/` request made on behalf of another suite plugin counts for that plugin.
      * - Flows count by their start: Course Creator AI counts `/course/init` (courses) and `/activity/init` (its own
@@ -77,10 +77,10 @@ class request_limiter {
      * @return string|null Counter id, null when the request is not limited.
      */
     public static function resolve_counter(string $path, ?string $callercomponent = null): ?string {
-        $path = '/' . trim((string) strtok($path, '?#'), '/');
-        if (preg_match('#^/(?:[^/]+/)?privacy(?:/|$)#', $path)) {
+        if (privacy_routes::is_privacy_path($path)) {
             return null;
         }
+        $path = '/' . trim((string) strtok($path, '?#'), '/');
 
         $service = ratelimiter::resolve_service_for_path($path, $callercomponent);
         if (
