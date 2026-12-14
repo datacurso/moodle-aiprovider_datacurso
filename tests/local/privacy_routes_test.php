@@ -63,6 +63,8 @@ final class privacy_routes_test extends \advanced_testcase {
     }
 
     /**
+     * Each path is a privacy route or not, as the rule says.
+     *
      * @dataProvider paths_provider
      * @param string $path Path.
      * @param bool $expected Whether it is a privacy route.

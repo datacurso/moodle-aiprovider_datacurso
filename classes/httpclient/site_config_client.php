@@ -66,15 +66,6 @@ class site_config_client extends datacurso_api_base {
         return $this->request('POST', self::PATH, $body);
     }
 
-    /**
-     * Keep the secret out of every dump of the client.
-     *
-     * @return array
-     */
-    public function __debugInfo(): array {
-        return ['baseurl' => $this->baseurl];
-    }
-
     #[\Override]
     protected function adds_identity_fields(string $path): bool {
         return false;

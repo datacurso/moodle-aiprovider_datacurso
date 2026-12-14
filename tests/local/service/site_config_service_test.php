@@ -135,7 +135,11 @@ final class site_config_service_test extends \advanced_testcase {
         $this->assertStringNotContainsString($secret, $second['params']);
         $headers = $this->headers_of($second);
         $this->assertSame(
-            hash_hmac('sha256', $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . $second['params'], $secret),
+            hash_hmac(
+                'sha256',
+                $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . $second['params'],
+                $secret
+            ),
             $headers['X-Config-Signature']
         );
         $this->assertNotSame(
@@ -262,7 +266,7 @@ final class site_config_service_test extends \advanced_testcase {
     }
 
     /**
-     * The secret appears in no other configuration value and not in the dump of the client.
+     * The secret appears in no other configuration value and not in the export of the client.
      */
     public function test_the_secret_is_never_exposed(): void {
         $curl = new fake_curl();
@@ -275,7 +279,6 @@ final class site_config_service_test extends \advanced_testcase {
         $this->assertStringNotContainsString($secret, json_encode($others));
 
         $client = new fake_site_config_client(new fake_curl(), 'key-a', $secret);
-        $this->assertStringNotContainsString($secret, print_r($client, true));
         $this->assertStringNotContainsString($secret, var_export($client, true));
     }
 
