@@ -26,7 +26,7 @@ use aiprovider_datacurso\privacy\provider;
  * Privacy provider tests for Datacurso AI provider.
  *
  * The plugin stores a local mirror of the per-user credit consumption (declared as a database
- * table and covered by tests/privacy_consumption_test.php) and sends request data to three
+ * table and covered by tests/privacy_consumption_test.php) and sends request data to the
  * external Datacurso systems, each declared as its own external location.
  *
  * @package    aiprovider_datacurso
@@ -79,13 +79,13 @@ final class privacy_provider_test extends provider_testcase {
     }
 
     /**
-     * One external location is declared per remote Datacurso system.
+     * One external location is declared per remote Datacurso system, including the token manager.
      */
-    public function test_declares_three_external_locations(): void {
+    public function test_declares_four_external_locations(): void {
         $locations = $this->get_items_by_type(external_location::class);
 
         $this->assertSame(
-            ['datacurso_ai_services', 'datacurso_course_service', 'datacurso_shop'],
+            ['datacurso_ai_services', 'datacurso_course_service', 'datacurso_shop', 'datacurso_token_manager'],
             array_keys($locations)
         );
     }
@@ -119,12 +119,70 @@ final class privacy_provider_test extends provider_testcase {
     }
 
     /**
-     * The shop location declares the license key used to authenticate.
+     * The shop location declares the license key and the fields of the per-user consumption ledger it keeps.
      */
-    public function test_shop_location_declares_license_key(): void {
+    public function test_shop_location_declares_ledger_fields(): void {
         $locations = $this->get_items_by_type(external_location::class);
 
-        $this->assertSame(['licensekey'], array_keys($locations['datacurso_shop']->get_privacy_fields()));
+        $this->assertSame(
+            ['licensekey', 'userid', 'service', 'action', 'credits', 'balance', 'timecreated'],
+            array_keys($locations['datacurso_shop']->get_privacy_fields())
+        );
+    }
+
+    /**
+     * The token manager location declares what it keeps per license, site, pseudonym and service.
+     */
+    public function test_token_manager_location_declares_kept_fields(): void {
+        $locations = $this->get_items_by_type(external_location::class);
+
+        $this->assertArrayHasKey('datacurso_token_manager', $locations);
+        $this->assertSame(
+            ['licensekey', 'site_id', 'userid', 'service_id', 'ratelimit', 'consumption'],
+            array_keys($locations['datacurso_token_manager']->get_privacy_fields())
+        );
+    }
+
+    /**
+     * The privacy strings of the remote stores exist in every language of the plugin.
+     */
+    public function test_remote_store_privacy_strings_exist_in_every_language(): void {
+        global $CFG;
+
+        $ids = ['privacy:metadata', 'privacy:metadata:datacurso_ai_services', 'privacy:metadata:datacurso_course_service'];
+        $locations = $this->get_items_by_type(external_location::class);
+        foreach (['datacurso_shop', 'datacurso_token_manager'] as $name) {
+            $ids[] = $locations[$name]->get_summary();
+            $ids = array_merge($ids, array_values($locations[$name]->get_privacy_fields()));
+        }
+
+        $files = glob($CFG->dirroot . '/ai/provider/datacurso/lang/*/aiprovider_datacurso.php');
+        $this->assertCount(7, $files);
+        foreach ($files as $file) {
+            $string = [];
+            include($file);
+            foreach ($ids as $id) {
+                $this->assertNotEmpty($string[$id] ?? '', basename(dirname($file)) . ': ' . $id);
+            }
+        }
+    }
+
+    /**
+     * No privacy string claims that the course service or chat erasure goes through Datacurso support:
+     * the provider erases them from its Privacy API (remote_privacy).
+     */
+    public function test_course_service_erasure_is_done_by_the_provider(): void {
+        $summary = get_string('privacy:metadata:datacurso_course_service', 'aiprovider_datacurso');
+        $this->assertStringNotContainsString('Datacurso support', $summary);
+        $this->assertStringContainsString('The provider calls them', $summary);
+
+        $services = get_string('privacy:metadata:datacurso_ai_services', 'aiprovider_datacurso');
+        $this->assertStringNotContainsString('Datacurso support', $services);
+        $this->assertStringContainsString('The provider erases them', $services);
+
+        $statement = get_string('privacy:metadata', 'aiprovider_datacurso');
+        $this->assertStringContainsString('The provider erases', $statement);
+        $this->assertStringNotContainsString('erased and exported by the plugins that send it', $statement);
     }
 
     /**
@@ -181,9 +239,12 @@ final class privacy_provider_test extends provider_testcase {
     }
 
     /**
-     * With no local data, no user context is returned.
+     * With no local data and no pseudonym secret (nothing ever sent), no user context is returned.
+     * With a secret the user context is returned, see privacy_pseudonym_test.
      */
     public function test_get_contexts_for_userid_is_empty(): void {
+        $this->resetAfterTest();
+        unset_config('pseudonym_secret', 'aiprovider_datacurso');
         $user = $this->getDataGenerator()->create_user();
         $this->assertCount(0, provider::get_contexts_for_userid($user->id));
     }

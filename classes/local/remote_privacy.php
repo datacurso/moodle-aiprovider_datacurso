@@ -1,0 +1,485 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace aiprovider_datacurso\local;
+
+use aiprovider_datacurso\httpclient\ai_course_api;
+use aiprovider_datacurso\httpclient\ai_services_api;
+use aiprovider_datacurso\httpclient\datacurso_api_base;
+
+/**
+ * Erases or exports, in the Datacurso services, what they keep about one Moodle user.
+ *
+ * This is the one remote privacy operation of the Datacurso suite. The provider calls it from its own
+ * Privacy API, and any plugin of the suite may call it from its Privacy API too:
+ *
+ * ```php
+ * $result = \core\di::get(\aiprovider_datacurso\local\remote_privacy::class)->erase($userid);
+ * foreach ($result->get_stores() as $store => $outcome) {
+ *     // $outcome['status'], $outcome['detail'], $outcome['error'], $outcome['confirmation'].
+ * }
+ * if ($result->has_failures()) {
+ *     // Keep the request pending, or tell the administrator.
+ * }
+ * ```
+ *
+ * Calling it more than once for the same user is safe: an erasure that finds nothing reports STATUS_NOTHING.
+ *
+ * The stores, and what is done with each one:
+ *  - STORE_COURSE_SERVICE_COURSEGEN and STORE_COURSE_SERVICE_SMARTRULES: the course service keeps the
+ *    generation requests per site, pseudonym and plugin. Erase is POST /privacy/erase and export is
+ *    POST /privacy/export, both with scope "user", once per plugin. The service only reaches data created
+ *    with the license key of the request. An erasure is confirmed by a follow-up export that must be empty.
+ *  - STORE_AI_SERVICES_CHAT: the AI services keep the AI tutor chat sessions. Erase is
+ *    POST /chat/sessions/purge for the user on this site, confirmed by a second purge that must find no
+ *    session. There is no export route by user, so an export reports STATUS_UNSUPPORTED.
+ *  - STORE_TOKEN_MANAGER and STORE_SHOP: no privacy route. They report STATUS_UNSUPPORTED with the
+ *    pseudonym to quote to Datacurso support.
+ *
+ * The user is identified by the pseudonym of {@see outbound_privacy}, computed read-only: when the site has no
+ * pseudonym secret it never sent a pseudonym, every store reports STATUS_NOTHING and the secret is not created.
+ * With the provider disabled or without a license key the stores that can be reached report STATUS_SKIPPED and
+ * nothing is sent. The requests go through the provider's clients, so they follow the transport policy
+ * (HTTPS, certificate verification, no redirects, timeouts) and each one is logged with the event
+ * external_request_completed, without the license key, the pseudonym or the answer. Nothing is ever thrown:
+ * a request that fails makes its store STATUS_FAILED with the error code.
+ *
+ * The privacy routes have short timeouts ({@see transport_policy::PRIVACY_TIMEOUT}) and a circuit breaker per
+ * service: once the course service or the AI services fail with a transport error (no connection, timeout,
+ * empty answer) or a server error (5xx), no other request is sent to that service in the same PHP process.
+ * Its stores report STATUS_SKIPPED with the error ERROR_SERVICE_DOWN, so a bulk deletion of many users is not
+ * stalled by a dead service. An answer that refuses the request (4xx, such as a license not allowed) does not
+ * open the breaker. The breaker lives in a request cache, shared by every instance, and closes with the process.
+ *
+ * @package    aiprovider_datacurso
+ * @copyright  2026 Datacurso
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class remote_privacy {
+    /** @var string Course service, requests of the course generator. */
+    public const STORE_COURSE_SERVICE_COURSEGEN = 'course_service_local_coursegen';
+    /** @var string Course service, requests of Smart Rules AI. */
+    public const STORE_COURSE_SERVICE_SMARTRULES = 'course_service_local_coursedynamicrules';
+    /** @var string AI services, AI tutor chat sessions. */
+    public const STORE_AI_SERVICES_CHAT = 'ai_services_chat_sessions';
+    /** @var string Token manager: no privacy route. */
+    public const STORE_TOKEN_MANAGER = 'token_manager';
+    /** @var string Shop: no privacy route. */
+    public const STORE_SHOP = 'shop';
+
+    /** @var string[] Every store, in the order they are handled. */
+    public const STORES = [
+        self::STORE_COURSE_SERVICE_COURSEGEN,
+        self::STORE_COURSE_SERVICE_SMARTRULES,
+        self::STORE_AI_SERVICES_CHAT,
+        self::STORE_TOKEN_MANAGER,
+        self::STORE_SHOP,
+    ];
+
+    /** @var string[] Stores this operation can reach. */
+    public const SUPPORTED_STORES = [
+        self::STORE_COURSE_SERVICE_COURSEGEN,
+        self::STORE_COURSE_SERVICE_SMARTRULES,
+        self::STORE_AI_SERVICES_CHAT,
+    ];
+
+    /** @var array<string, string> Plugin (service_id of the course service) of each course service store. */
+    private const COURSE_SERVICE_IDS = [
+        self::STORE_COURSE_SERVICE_COURSEGEN => 'local_coursegen',
+        self::STORE_COURSE_SERVICE_SMARTRULES => 'local_coursedynamicrules',
+    ];
+
+    /** @var string Erase route of the course service, relative to its base URL. */
+    public const PATH_COURSE_ERASE = '/privacy/erase';
+    /** @var string Export route of the course service, relative to its base URL. */
+    public const PATH_COURSE_EXPORT = '/privacy/export';
+    /** @var string Chat session purge route of the AI services. */
+    public const PATH_CHAT_PURGE = '/chat/sessions/purge';
+
+    /** @var string Error of a store skipped because its service failed earlier in the same process. */
+    public const ERROR_SERVICE_DOWN = 'servicedown';
+
+    /** @var string Circuit breaker key of the course service. */
+    private const SERVICE_COURSE = 'course';
+    /** @var string Circuit breaker key of the AI services. */
+    private const SERVICE_AI = 'aiservices';
+
+    /** @var string Where the stores without a privacy route are asked. */
+    private const REQUEST_VIA_SUPPORT = 'datacurso_support';
+
+    /** @var \Closure|null Builds the course service client; null builds the production one. */
+    private ?\Closure $coursefactory;
+
+    /** @var \Closure|null Builds the AI services client; null builds the production one. */
+    private ?\Closure $servicesfactory;
+
+    /**
+     * Constructor.
+     *
+     * @param \Closure|null $coursefactory Returns the course service client (tests); null for production.
+     * @param \Closure|null $servicesfactory Returns the AI services client (tests); null for production.
+     */
+    public function __construct(?\Closure $coursefactory = null, ?\Closure $servicesfactory = null) {
+        $this->coursefactory = $coursefactory;
+        $this->servicesfactory = $servicesfactory;
+    }
+
+    /**
+     * Erase what the Datacurso services keep about a user.
+     *
+     * @param int $userid Moodle user id; the user record may already be deleted.
+     * @return remote_privacy_result Outcome per store.
+     */
+    public function erase(int $userid): remote_privacy_result {
+        return $this->run(remote_privacy_result::OPERATION_ERASE, $userid);
+    }
+
+    /**
+     * Export, read-only, what the Datacurso services keep about a user.
+     *
+     * @param int $userid Moodle user id; the user record may already be deleted.
+     * @return remote_privacy_result Outcome per store.
+     */
+    public function export(int $userid): remote_privacy_result {
+        return $this->run(remote_privacy_result::OPERATION_EXPORT, $userid);
+    }
+
+    /**
+     * Run an operation on every store.
+     *
+     * @param string $operation remote_privacy_result::OPERATION_*.
+     * @param int $userid Moodle user id.
+     * @return remote_privacy_result
+     */
+    private function run(string $operation, int $userid): remote_privacy_result {
+        $result = new remote_privacy_result($operation);
+
+        $pseudonym = outbound_privacy::get_existing_pseudonym($userid);
+        if ($pseudonym === null) {
+            foreach (self::STORES as $store) {
+                $result->set($store, remote_privacy_result::STATUS_NOTHING);
+            }
+            return $result;
+        }
+
+        $skipreason = self::skip_reason();
+        foreach (self::COURSE_SERVICE_IDS as $store => $serviceid) {
+            if ($skipreason !== null) {
+                $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
+            } else if ($operation === remote_privacy_result::OPERATION_ERASE) {
+                $this->erase_course_service($result, $store, $serviceid, $pseudonym);
+            } else {
+                $this->export_course_service($result, $store, $serviceid, $pseudonym);
+            }
+        }
+
+        if ($skipreason !== null) {
+            $result->set(self::STORE_AI_SERVICES_CHAT, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
+        } else if ($operation === remote_privacy_result::OPERATION_ERASE) {
+            $this->erase_chat_sessions($result, $pseudonym);
+        } else {
+            // The AI services export chat sessions only by session id, which the AI tutor holds, not by user.
+            $result->set(
+                self::STORE_AI_SERVICES_CHAT,
+                remote_privacy_result::STATUS_UNSUPPORTED,
+                ['requestvia' => 'local_dttutor']
+            );
+        }
+
+        foreach ([self::STORE_TOKEN_MANAGER, self::STORE_SHOP] as $store) {
+            $result->set($store, remote_privacy_result::STATUS_UNSUPPORTED, [
+                'requestvia' => self::REQUEST_VIA_SUPPORT,
+                'pseudonym' => $pseudonym,
+            ]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Why nothing can be sent: the provider is disabled or has no license key.
+     *
+     * @return string|null The error code the clients would raise, or null when requests can be sent.
+     */
+    private static function skip_reason(): ?string {
+        if (!\core\plugininfo\aiprovider::is_plugin_enabled('datacurso')) {
+            return 'providerdisabled';
+        }
+        if (empty(get_config('aiprovider_datacurso', 'licensekey'))) {
+            return 'invalidlicensekey';
+        }
+        return null;
+    }
+
+    /**
+     * Erase the requests of one plugin in the course service, then confirm with an export.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $store Store name.
+     * @param string $serviceid Plugin whose requests are erased.
+     * @param string $pseudonym Pseudonym of the user.
+     */
+    private function erase_course_service(
+        remote_privacy_result $result,
+        string $store,
+        string $serviceid,
+        string $pseudonym
+    ): void {
+        if (self::is_service_down(self::SERVICE_COURSE)) {
+            $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], self::ERROR_SERVICE_DOWN);
+            return;
+        }
+        try {
+            $client = $this->course_client();
+            $body = self::course_body($serviceid, $pseudonym);
+            $response = self::send(self::SERVICE_COURSE, $client, self::PATH_COURSE_ERASE, $body);
+        } catch (\Throwable $e) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            return;
+        }
+        if (!is_array($response) || ($response['status'] ?? null) !== 'erased') {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+
+        $detail = [
+            'requests' => (int) ($response['requests'] ?? 0),
+            'threads' => (int) ($response['threads'] ?? 0),
+            'threadids' => array_values(array_map('strval', (array) ($response['erased_thread_ids'] ?? []))),
+        ];
+        $status = $detail['requests'] === 0 && $detail['threads'] === 0
+            ? remote_privacy_result::STATUS_NOTHING
+            : remote_privacy_result::STATUS_ERASED;
+
+        // Verifiable confirmation: the export of the same user, site and plugin must now be empty.
+        $confirmation = remote_privacy_result::CONFIRMATION_UNCONFIRMED;
+        try {
+            $left = self::send(self::SERVICE_COURSE, $client, self::PATH_COURSE_EXPORT, $body);
+            if (is_array($left) && ($left['status'] ?? null) === 'exported' && self::is_empty_export($left['data'] ?? null)) {
+                $confirmation = remote_privacy_result::CONFIRMATION_CONFIRMED;
+            }
+        } catch (\Throwable $e) {
+            $detail['confirmationerror'] = request_audit::error_code($e);
+        }
+
+        $result->set($store, $status, $detail, null, $confirmation);
+    }
+
+    /**
+     * Export the requests of one plugin from the course service.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $store Store name.
+     * @param string $serviceid Plugin whose requests are exported.
+     * @param string $pseudonym Pseudonym of the user.
+     */
+    private function export_course_service(
+        remote_privacy_result $result,
+        string $store,
+        string $serviceid,
+        string $pseudonym
+    ): void {
+        if (self::is_service_down(self::SERVICE_COURSE)) {
+            $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], self::ERROR_SERVICE_DOWN);
+            return;
+        }
+        try {
+            $response = self::send(
+                self::SERVICE_COURSE,
+                $this->course_client(),
+                self::PATH_COURSE_EXPORT,
+                self::course_body($serviceid, $pseudonym)
+            );
+        } catch (\Throwable $e) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            return;
+        }
+        if (!is_array($response) || ($response['status'] ?? null) !== 'exported' || !is_array($response['data'] ?? null)) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+
+        $data = $response['data'];
+        $status = self::is_empty_export($data) ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_EXPORTED;
+        $result->set($store, $status, $data);
+    }
+
+    /**
+     * Purge the AI tutor chat sessions of the user, then confirm with a second purge that finds none.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $pseudonym Pseudonym of the user.
+     */
+    private function erase_chat_sessions(remote_privacy_result $result, string $pseudonym): void {
+        $store = self::STORE_AI_SERVICES_CHAT;
+        $body = ['userid' => $pseudonym, 'all_users' => false];
+        if (self::is_service_down(self::SERVICE_AI)) {
+            $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], self::ERROR_SERVICE_DOWN);
+            return;
+        }
+        try {
+            $client = $this->services_client();
+            $response = self::send(self::SERVICE_AI, $client, self::PATH_CHAT_PURGE, $body);
+        } catch (\Throwable $e) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            return;
+        }
+        if (!is_array($response) || ($response['deleted'] ?? null) !== true) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+
+        $detail = [
+            'sessions' => (int) ($response['deleted_sessions'] ?? 0),
+            'messages' => (int) ($response['deleted_messages'] ?? 0),
+        ];
+        $status = $detail['sessions'] === 0 ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_ERASED;
+
+        // The purge is idempotent and the service has no export by user: a second purge must find no session.
+        $confirmation = remote_privacy_result::CONFIRMATION_UNCONFIRMED;
+        try {
+            $again = self::send(self::SERVICE_AI, $client, self::PATH_CHAT_PURGE, $body);
+            if (is_array($again) && ($again['deleted'] ?? null) === true && (int) ($again['deleted_sessions'] ?? -1) === 0) {
+                $confirmation = remote_privacy_result::CONFIRMATION_CONFIRMED;
+            }
+        } catch (\Throwable $e) {
+            $detail['confirmationerror'] = request_audit::error_code($e);
+        }
+
+        $result->set($store, $status, $detail, null, $confirmation);
+    }
+
+    /**
+     * Send a POST request, opening the circuit breaker of the service when it is down.
+     *
+     * @param string $service SERVICE_COURSE or SERVICE_AI.
+     * @param datacurso_api_base $client Client of that service.
+     * @param string $path Privacy route.
+     * @param array $body Body of the request.
+     * @return array|null Decoded answer.
+     * @throws \Throwable The error of the client, unchanged.
+     */
+    private static function send(string $service, datacurso_api_base $client, string $path, array $body): ?array {
+        try {
+            return $client->request('POST', $path, $body);
+        } catch (\Throwable $e) {
+            if (self::is_service_down_error($e)) {
+                self::circuit_breaker()->set($service, 1);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Whether an error shows the service is down or unreachable, rather than refusing this request.
+     *
+     * No connection, a timeout (an empty answer) and a server error (5xx) are; a 4xx answer, such as a license
+     * not allowed, a redirect or a body that is not JSON are not.
+     *
+     * @param \Throwable $error Error of the client.
+     * @return bool
+     */
+    private static function is_service_down_error(\Throwable $error): bool {
+        if (!$error instanceof \moodle_exception || $error->module !== 'aiprovider_datacurso') {
+            return false;
+        }
+        if (in_array($error->errorcode, ['curlerror', 'emptyresponse'], true)) {
+            return true;
+        }
+        return $error->errorcode === 'httperror' && (int) $error->a >= 500;
+    }
+
+    /**
+     * Whether the circuit breaker of a service is open in this process.
+     *
+     * @param string $service SERVICE_COURSE or SERVICE_AI.
+     * @return bool
+     */
+    private static function is_service_down(string $service): bool {
+        return (bool) self::circuit_breaker()->get($service);
+    }
+
+    /**
+     * The circuit breakers, in a request cache so that every instance of this process shares them.
+     *
+     * @return \core_cache\cache
+     */
+    private static function circuit_breaker(): \core_cache\cache {
+        return \core_cache\cache::make_from_params(\core_cache\store::MODE_REQUEST, 'aiprovider_datacurso', 'remoteprivacybreaker');
+    }
+
+    /**
+     * Close the circuit breakers, so that the services are called again in this process.
+     *
+     * For tests, and for a long running process that wants to retry after a pause.
+     */
+    public static function reset_circuit_breaker(): void {
+        self::circuit_breaker()->purge();
+    }
+
+    /**
+     * Body of a course service privacy request; the client adds site_id and keeps the pseudonym as is.
+     *
+     * @param string $serviceid Plugin whose requests are meant.
+     * @param string $pseudonym Pseudonym of the user.
+     * @return array
+     */
+    private static function course_body(string $serviceid, string $pseudonym): array {
+        return ['userid' => $pseudonym, 'service_id' => $serviceid, 'scope' => 'user'];
+    }
+
+    /**
+     * Whether an export of the course service holds nothing.
+     *
+     * @param mixed $data The "data" of the answer.
+     * @return bool False when it is not the expected shape.
+     */
+    private static function is_empty_export(mixed $data): bool {
+        if (!is_array($data)) {
+            return false;
+        }
+        foreach (['requests', 'token_usage', 'threads'] as $key) {
+            if (!array_key_exists($key, $data) || !empty($data[$key])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The course service client, which speaks for the provider itself.
+     *
+     * @return datacurso_api_base
+     */
+    private function course_client(): datacurso_api_base {
+        if ($this->coursefactory !== null) {
+            return ($this->coursefactory)();
+        }
+        return new ai_course_api(null, null, null, 'aiprovider_datacurso');
+    }
+
+    /**
+     * The AI services client.
+     *
+     * @return datacurso_api_base
+     */
+    private function services_client(): datacurso_api_base {
+        if ($this->servicesfactory !== null) {
+            return ($this->servicesfactory)();
+        }
+        return new ai_services_api();
+    }
+}

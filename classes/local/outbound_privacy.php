@@ -92,6 +92,35 @@ final class outbound_privacy {
     }
 
     /**
+     * Whether the site already has its pseudonym secret.
+     *
+     * Read-only: unlike {@see get_pseudonym_secret()} it never generates the secret. A site without
+     * one has never sent a pseudonym to the services.
+     *
+     * @return bool
+     */
+    public static function has_pseudonym_secret(): bool {
+        return !empty(get_config('aiprovider_datacurso', 'pseudonym_secret'));
+    }
+
+    /**
+     * The pseudonym the remote services know a user by, for privacy requests to Datacurso.
+     *
+     * Computed from the id alone, so it works for a deleted user or an id with no user record left.
+     * Returns null, without generating the secret, when the site has no secret yet: then no request
+     * ever carried a pseudonym and the services hold nothing under one.
+     *
+     * @param int $userid Moodle user id.
+     * @return string|null 32-character lowercase hexadecimal token, or null when the site has no secret.
+     */
+    public static function get_existing_pseudonym(int $userid): ?string {
+        if (!self::has_pseudonym_secret()) {
+            return null;
+        }
+        return self::pseudonymise_userid($userid);
+    }
+
+    /**
      * Whether a value has the shape of a pseudonym produced by {@see pseudonymise_userid()}.
      *
      * @param string $value Value to inspect.

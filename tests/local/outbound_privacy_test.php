@@ -341,4 +341,33 @@ final class outbound_privacy_test extends \advanced_testcase {
         $this->assertSame(2, $DB->count_records('aiprovider_datacurso_consumption', ['userid' => 0]));
         $this->assertSame(1, $DB->count_records('aiprovider_datacurso_consumption', ['userid' => $other->id]));
     }
+
+    /**
+     * The existing pseudonym of a user is the token sent to the services, and it is recomputed from the
+     * id alone, so it is still available after the user is deleted.
+     */
+    public function test_get_existing_pseudonym_matches_the_outbound_token_even_for_deleted_users(): void {
+        $this->resetAfterTest();
+
+        $user = $this->getDataGenerator()->create_user();
+        $expected = outbound_privacy::pseudonymise_userid($user->id);
+        delete_user($user);
+
+        $this->assertSame($expected, outbound_privacy::get_existing_pseudonym((int) $user->id));
+        // An id with no user record at all still yields its pseudonym.
+        $this->assertSame(outbound_privacy::pseudonymise_userid(987654), outbound_privacy::get_existing_pseudonym(987654));
+    }
+
+    /**
+     * Without a secret no request was ever sent with a pseudonym: there is none, and none is created.
+     */
+    public function test_get_existing_pseudonym_does_not_create_the_secret(): void {
+        $this->resetAfterTest();
+
+        unset_config('pseudonym_secret', 'aiprovider_datacurso');
+
+        $this->assertNull(outbound_privacy::get_existing_pseudonym(42));
+        $this->assertFalse(outbound_privacy::has_pseudonym_secret());
+        $this->assertEmpty(get_config('aiprovider_datacurso', 'pseudonym_secret'));
+    }
 }

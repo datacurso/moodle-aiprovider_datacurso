@@ -49,6 +49,15 @@ class datacurso_api_base {
         request_audit::CLIENT_AI_SERVICES => ['/cv/', '/jobmatch/'],
     ];
 
+    /**
+     * Routes that erase or export the data of a user (see \aiprovider_datacurso\local\remote_privacy).
+     *
+     * They are never held back by the request limit and never carry the credit limit headers: the
+     * service would check the credit window of the user named in the body, and a privacy request must
+     * not be refused because that user used up the limit of the service the data belongs to.
+     */
+    private const PRIVACY_PATHS = ['/privacy/erase', '/privacy/export', '/chat/sessions/purge'];
+
     /** @var string $baseurl The base URL for Datacurso API requests */
     protected $baseurl;
 
@@ -79,6 +88,16 @@ class datacurso_api_base {
         $this->baseurl = $baseurl;
         $this->licensekey = $licensekey ?? get_config('aiprovider_datacurso', 'licensekey');
         $this->pluginidentity = new plugin_identity($callercomponent);
+    }
+
+    /**
+     * Whether a path is a privacy route, which no limit holds back.
+     *
+     * @param string $path Endpoint path, relative to the base URL of the client.
+     * @return bool
+     */
+    public static function is_privacy_path(string $path): bool {
+        return in_array('/' . ltrim(request_audit::strip_query($path), '/'), self::PRIVACY_PATHS, true);
     }
 
     /**
@@ -378,11 +397,12 @@ class datacurso_api_base {
         }
 
         // A user has one counted request in flight per plugin: a second one sent meanwhile is refused here, before
-        // the request limit is counted, so it spends nothing and sends nothing.
+        // the request limit is counted, so it spends nothing and sends nothing. Privacy requests take no turn.
         $userid = $this->get_limited_userid($payload);
         $component = $this->pluginidentity->get_component();
+        $privacy = self::is_privacy_path($path);
         try {
-            $turn = request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
+            $turn = $privacy ? null : request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
         } catch (request_in_progress $e) {
             $audit->refused($e);
             throw $e;
@@ -390,8 +410,12 @@ class datacurso_api_base {
 
         try {
             // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches
-            // the caller as the same rate limit error the service gives when its credit limit is exceeded.
-            $resetat = request_limiter::consume_for_path($path, $userid, null, $component, $this->followupofcountedflow);
+            // the caller as the same rate limit error the service gives when its credit limit is exceeded. A privacy
+            // request is never counted.
+            $resetat = 0;
+            if (!$privacy) {
+                $resetat = request_limiter::consume_for_path($path, $userid, null, $component, $this->followupofcountedflow);
+            }
             if ($resetat > 0) {
                 $e = new request_limit_exceeded($resetat);
                 $audit->refused($e);
@@ -479,12 +503,17 @@ class datacurso_api_base {
             $path,
             is_array($payload) ? $payload : []
         );
-        $ratelimiter = new ratelimiter();
-        $baseheaders = array_merge($baseheaders, $ratelimiter->get_rate_limit_headers($serviceid, $actionkey));
+        if (!self::is_privacy_path($path)) {
+            $ratelimiter = new ratelimiter();
+            $baseheaders = array_merge($baseheaders, $ratelimiter->get_rate_limit_headers($serviceid, $actionkey));
+        }
 
         $headers = array_merge($baseheaders, $headers);
 
-        $options = transport_policy::curl_options(transport_policy::AI_SERVICES_TIMEOUT) + [
+        // A privacy route runs inside bulk user deletions: it gives up much sooner than a generation does.
+        $options = (self::is_privacy_path($path)
+            ? transport_policy::curl_options(transport_policy::PRIVACY_TIMEOUT, transport_policy::PRIVACY_CONNECT_TIMEOUT)
+            : transport_policy::curl_options(transport_policy::AI_SERVICES_TIMEOUT)) + [
             'CURLOPT_RETURNTRANSFER' => true,
             'CURLOPT_HTTPHEADER' => $headers,
         ];
