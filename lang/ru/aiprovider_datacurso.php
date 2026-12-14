@@ -286,6 +286,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Хеш (дай
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'Окно лимита кредитов пользователя для каждого сервиса: начало окна, израсходованные в нём кредиты и время последнего обновления.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'Плагин Datacurso, к которому относится запрос, например local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'Случайный идентификатор этого сайта Moodle.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'Псевдоним пользователя; ID пользователя Moodle никогда не отправляется.';
 $string['providerdisabled'] = 'Провайдер ИИ Datacurso отключён. Администратор должен включить его в разделе Администрирование > ИИ > Поставщики ИИ.';
 $string['ratelimit_enable'] = 'Включить лимит';

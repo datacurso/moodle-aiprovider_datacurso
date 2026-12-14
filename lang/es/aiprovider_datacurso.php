@@ -310,6 +310,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Un resumen cri
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'La ventana del límite de créditos del usuario para cada servicio: el inicio de la ventana, los créditos usados en ella y la hora de la última actualización.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'El plugin de Datacurso al que pertenece la solicitud, por ejemplo local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'El identificador aleatorio de este sitio Moodle.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'La configuración del sitio: su identificador aleatorio y su URL, los límites de solicitudes y de créditos que eligió el administrador, y el secreto de firma con el que se firman. Son datos del sitio y no de un usuario; el secreto de firma es una credencial del sitio que se envía una sola vez, nunca se exporta y no es un dato personal.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'El seudónimo del usuario; el ID de usuario de Moodle nunca se envía.';
 $string['providerdisabled'] = 'El proveedor de IA Datacurso está deshabilitado. Un administrador debe habilitarlo en Administración del sitio > IA > Proveedores de IA.';
 $string['ratelimit_creditperaction'] = 'Créditos por acción';

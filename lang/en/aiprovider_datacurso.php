@@ -310,6 +310,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'A digest of th
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'The credit limit window of the user for each service: the start of the window, the credits used in it and the time of the last update.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'The Datacurso plugin the request belongs to, such as local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'The random identifier of this Moodle site.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'The pseudonym of the user; the Moodle user ID is never sent.';
 $string['providerdisabled'] = 'The Datacurso AI provider is disabled. An administrator must enable it in Site administration > AI > AI providers.';
 $string['ratelimit_creditperaction'] = 'Credits per action';

@@ -286,6 +286,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Um resumo crip
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'A janela do limite de créditos do usuário para cada serviço: o início da janela, os créditos usados nela e a hora da última atualização.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'O plugin Datacurso ao qual a solicitação pertence, por exemplo local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'O identificador aleatório deste site Moodle.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'O pseudônimo do usuário; o ID de usuário do Moodle nunca é enviado.';
 $string['providerdisabled'] = 'O provedor de IA Datacurso está desativado. Um administrador deve ativá-lo em Administração do site > IA > Provedores de IA.';
 $string['ratelimit_enable'] = 'Habilitar limite de taxa';

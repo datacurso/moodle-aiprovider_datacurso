@@ -86,9 +86,9 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'timecreated' => 'privacy:metadata:datacurso_shop:timecreated',
         ], 'privacy:metadata:datacurso_shop');
 
-        // Datacurso token manager: applies the per-user credit limit and records consumption. Moodle
-        // does not call it directly: it receives these data from the AI services, which forward them
-        // from the requests sent by this site.
+        // Datacurso token manager: applies the per-user credit limit and records consumption. It receives the
+        // user data from the AI services, which forward them from the requests sent by this site; the only thing
+        // this site sends it directly is the configuration of the site (POST /site-config), which holds no user data.
         $collection->add_external_location_link('datacurso_token_manager', [
             'licensekey' => 'privacy:metadata:datacurso_token_manager:licensekey',
             'site_id' => 'privacy:metadata:datacurso_token_manager:site_id',
@@ -96,6 +96,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'service_id' => 'privacy:metadata:datacurso_token_manager:service_id',
             'ratelimit' => 'privacy:metadata:datacurso_token_manager:ratelimit',
             'consumption' => 'privacy:metadata:datacurso_token_manager:consumption',
+            'siteconfig' => 'privacy:metadata:datacurso_token_manager:siteconfig',
         ], 'privacy:metadata:datacurso_token_manager');
 
         // Local mirror of the credit-consumption history used for the admin reports.

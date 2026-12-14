@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\plugin_settings_extension;
 use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\request_limit_defaults;
+use aiprovider_datacurso\local\service\site_config_service;
 use aiprovider_datacurso\local\suite_plugins;
 use aiprovider_datacurso\provider;
 
@@ -432,6 +433,9 @@ class plugin_settings_form extends \moodleform {
         if ($extension !== null) {
             $extension->save($data);
         }
+
+        // The services enforce the limits, so they receive what was just saved. A failure never undoes the save.
+        \core\di::get(site_config_service::class)->sync_with_notice();
     }
 
     /**

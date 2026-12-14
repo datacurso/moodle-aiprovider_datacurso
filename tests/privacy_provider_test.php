@@ -138,7 +138,7 @@ final class privacy_provider_test extends provider_testcase {
 
         $this->assertArrayHasKey('datacurso_token_manager', $locations);
         $this->assertSame(
-            ['licensekey', 'site_id', 'userid', 'service_id', 'ratelimit', 'consumption'],
+            ['licensekey', 'site_id', 'userid', 'service_id', 'ratelimit', 'consumption', 'siteconfig'],
             array_keys($locations['datacurso_token_manager']->get_privacy_fields())
         );
     }

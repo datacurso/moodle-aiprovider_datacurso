@@ -286,6 +286,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Ein Hashwert (
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'Das Credit-Limit-Zeitfenster des Nutzers pro Dienst: Beginn des Zeitfensters, darin verbrauchte Credits und Zeitpunkt der letzten Aktualisierung.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'Das Datacurso-Plugin, zu dem die Anfrage gehört, zum Beispiel local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'Die zufällige Kennung dieser Moodle-Website.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'Das Pseudonym des Nutzers; die Moodle-Nutzer-ID wird nie gesendet.';
 $string['providerdisabled'] = 'Der Datacurso KI-Anbieter ist deaktiviert. Ein Administrator muss ihn unter Website-Administration > KI > KI-Anbieter aktivieren.';
 $string['ratelimit_window'] = 'Zeitfenster';

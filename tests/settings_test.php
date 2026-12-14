@@ -69,7 +69,10 @@ final class settings_test extends \advanced_testcase {
         $own = array_values(array_diff(array_keys($settings), ['savebutton', 'generals']));
         $this->assertSame(['general', 'licensekey'], $own);
         $this->assertInstanceOf(\admin_setting_configpasswordunmask::class, $settings['licensekey']);
-        $this->assertSame('aiprovider_datacurso\local\license_region::forget', $settings['licensekey']->updatedcallback);
+        $this->assertSame(
+            'aiprovider_datacurso\\local\\provider_settings::on_license_key_updated',
+            $settings['licensekey']->updatedcallback
+        );
     }
 
     /**

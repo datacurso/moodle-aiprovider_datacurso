@@ -286,6 +286,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Digest dari ku
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'Jendela batas kredit pengguna untuk setiap layanan: awal jendela, kredit yang dipakai di dalamnya, dan waktu pembaruan terakhir.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'Plugin Datacurso tempat permintaan berasal, misalnya local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'Pengenal acak situs Moodle ini.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'Pseudonim pengguna; ID pengguna Moodle tidak pernah dikirim.';
 $string['providerdisabled'] = 'Penyedia AI Datacurso dinonaktifkan. Administrator harus mengaktifkannya di Administrasi situs > AI > Penyedia AI.';
 $string['ratelimit_enable'] = 'Aktifkan batas kredit';

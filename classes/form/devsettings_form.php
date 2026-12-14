@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\form;
 
 use aiprovider_datacurso\httpclient\ai_services_api;
+use aiprovider_datacurso\local\service\site_config_service;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -33,10 +34,15 @@ require_once($CFG->libdir . '/formslib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class devsettings_form extends \moodleform {
-    /** @var array<string, bool> Settings of the form, mapped to whether they belong to the European region. */
+    /**
+     * Settings of the form, mapped to whether they belong to the European region; null for the one that has no region.
+     *
+     * @var array<string, bool|null>
+     */
     private const SETTINGS = [
         ai_services_api::DEV_URL_SETTING => false,
         ai_services_api::DEV_URL_SETTING_EU => true,
+        site_config_service::URL_SETTING => null,
     ];
 
     /**
@@ -110,6 +116,9 @@ class devsettings_form extends \moodleform {
             $mform->addElement('text', $name, get_string($name, 'aiprovider_datacurso'), ['size' => 60]);
             $mform->setType($name, PARAM_RAW_TRIMMED);
             $mform->addElement('static', $name . '_desc', '', get_string($name . '_desc', 'aiprovider_datacurso'));
+            if ($eu === null) {
+                continue;
+            }
             $mform->addElement(
                 'static',
                 $name . '_effective',

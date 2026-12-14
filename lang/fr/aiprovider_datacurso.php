@@ -286,6 +286,7 @@ $string['privacy:metadata:datacurso_token_manager:licensekey'] = 'Une empreinte 
 $string['privacy:metadata:datacurso_token_manager:ratelimit'] = 'La fenêtre de limite de crédits de l\'utilisateur pour chaque service : le début de la fenêtre, les crédits utilisés pendant celle-ci et l\'heure de la dernière mise à jour.';
 $string['privacy:metadata:datacurso_token_manager:service_id'] = 'Le plugin Datacurso auquel appartient la requête, par exemple local_coursegen.';
 $string['privacy:metadata:datacurso_token_manager:site_id'] = 'L\'identifiant aléatoire de ce site Moodle.';
+$string['privacy:metadata:datacurso_token_manager:siteconfig'] = 'The configuration of the site: its random site identifier and URL, the request limits and the credit limit the administrator chose, and the signing secret that signs them. It is data of the site, not of any user; the signing secret is a credential of the site that is sent once, never exported, and is not personal data.';
 $string['privacy:metadata:datacurso_token_manager:userid'] = 'Le pseudonyme de l\'utilisateur ; l\'identifiant Moodle de l\'utilisateur n\'est jamais envoyé.';
 $string['providerdisabled'] = 'Le fournisseur IA Datacurso est désactivé. Un administrateur doit l\'activer dans Administration du site > IA > Fournisseurs d\'IA.';
 $string['read_context_course'] = 'Lire le contexte pour la création de cours IA';

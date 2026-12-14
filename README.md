@@ -104,6 +104,7 @@ report (config log).
 | --- | --- | --- |
 | Services URL (development) | `aiprovider_datacurso/devservicesurl` | Sites whose licence belongs to the standard region |
 | Services URL, Europe (development) | `aiprovider_datacurso/devservicesurleu` | Sites whose licence belongs to the European region |
+| Token manager URL (development) | `aiprovider_datacurso/tokenmanagerurl` | Where the limits of the site are registered (see "Registration of the limits with the services"); empty means the services URL of the region |
 
 Each field accepts an absolute `http://` or `https://` URL, or nothing (an empty field removes the setting). The client picks its base URL in this order:
 
@@ -346,6 +347,28 @@ $CFG->aiprovider_datacurso_allow_insecure_transport = true;
 
 It only allows the `http` scheme; certificates are still verified on HTTPS and redirects are still refused. Never set it
 on a production site.
+
+### Registration of the limits with the services
+
+The Datacurso services enforce the request limits, so the limits chosen on this site are registered with the token
+manager (`POST /site-config`) in a way it can verify:
+
+- **What is sent.** The site identifier and URL, the request limit of every counter (enabled, limit, window in seconds,
+  one request at a time) under the counter names of the service (`local_socialcert`, `local_datacurso_ratings`,
+  `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `provider_text`, `provider_image`,
+  `local_coursegen_course`, `local_coursegen_activity`, `local_coursedynamicrules`) and the credit limit of the provider.
+  No user data is sent.
+- **When.** After the settings of a plugin are saved, after the license key changes, and once a day by the scheduled task
+  "Send the limits of the site to the Datacurso services". A failure never prevents saving: a notice is shown, the cause
+  is kept in the configuration `siteconfig_lasterror` (the time of the last success in `siteconfig_lastsync`), and the
+  next save or the daily task try again.
+- **Signature.** The site creates a random signing secret of 32 bytes the first time (configuration
+  `config_signing_secret`, never logged, exported or printed). The first registration of a license delivers it in the body
+  as `signing_secret`; every request, that one included, carries `X-Config-Timestamp`, `X-Config-Nonce` and
+  `X-Config-Signature`, the HMAC-SHA256 in hexadecimal of `timestamp + "\n" + nonce + "\n" + exact body` keyed with the
+  secret. A new license receives the secret again.
+- **Where.** The token manager URL is the one configured in "Token manager URL (development)", or the services URL of the
+  region of the license when that is empty.
 
 ### What the services receive about the site and the user
 
