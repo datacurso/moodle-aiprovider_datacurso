@@ -137,7 +137,8 @@ final class site_config_service_test extends \advanced_testcase {
         $this->assertSame(
             hash_hmac(
                 'sha256',
-                $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . "POST\n/site-config\n" . $second['params'],
+                $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n"
+                    . "POST\n/site-config\n" . $second['params'],
                 $secret
             ),
             $headers['X-Config-Signature']
