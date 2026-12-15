@@ -439,6 +439,25 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
+     * Notice for the provider's settings page when the limits of the site are registered with another key.
+     *
+     * Only Datacurso support can reset that registration; the plugin never replaces its secret by itself.
+     *
+     * @param string $component Frankenstyle component name of the page.
+     * @return string|null Null when there is nothing to tell.
+     */
+    public static function get_registration_notice(string $component): ?string {
+        if (!provider_settings::is_provider($component)) {
+            return null;
+        }
+        $code = get_config('aiprovider_datacurso', site_config_service::LAST_ERROR);
+        if ($code !== site_config_service::ERROR_CONFLICT) {
+            return null;
+        }
+        return get_string('siteconfig_conflict', 'aiprovider_datacurso');
+    }
+
+    /**
      * Warning to show when the saved credit limit and request limit of a plugin contradict.
      *
      * Saving is never blocked by it.

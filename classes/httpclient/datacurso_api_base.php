@@ -387,6 +387,7 @@ class datacurso_api_base {
         // Every request is logged once with its outcome; refused means nothing left the site.
         $audit = $this->create_request_audit($method, $path, $payload);
         try {
+            $this->require_plain_path($path);
             $this->require_sendable($this->baseurl . $path);
         } catch (\moodle_exception $e) {
             $audit->refused($e);
@@ -630,6 +631,19 @@ class datacurso_api_base {
         }
 
         return (string) $response;
+    }
+
+    /**
+     * Refuse a path with dot segments: the URL that is really requested could be another route than the one it names,
+     * for example one that no limit holds back.
+     *
+     * @param string $path Relative endpoint.
+     * @throws \moodle_exception invalidrequestpath when the path has a `.` or `..` segment.
+     */
+    private function require_plain_path(string $path): void {
+        if (privacy_routes::has_dot_segment($path)) {
+            throw new \moodle_exception('invalidrequestpath', 'aiprovider_datacurso');
+        }
     }
 
     /**

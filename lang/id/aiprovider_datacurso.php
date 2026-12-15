@@ -164,6 +164,7 @@ $string['id'] = 'ID';
 $string['insecuretransport'] = 'Layanan Datacurso hanya dapat diakses melalui koneksi aman (HTTPS). Silakan hubungi administrator situs.';
 $string['installed'] = 'Terpasang';
 $string['invalidlicensekey'] = 'Kunci lisensi telah kedaluwarsa atau tidak valid. Silakan kunjungi <a href="https://shop.datacurso.com/index.php?m=tokens_manager" target="_blank">Kelola Kredit</a> di Toko Datacurso untuk memperbarui atau membeli lisensi baru.';
+$string['invalidrequestpath'] = 'The request was not sent: its path contains a relative segment (. or ..).';
 $string['invalidsuiteplugin'] = 'Komponen "{$a}" bukan plugin dari rangkaian Datacurso.';
 $string['json_encode_failed'] = 'Pengkodean JSON Gagal';
 $string['jsondecodeerror'] = 'Kesalahan memproses respons dari API Datacurso: {$a}';
@@ -321,6 +322,7 @@ $string['responseinvalidaimage'] = 'Respons tidak valid dari layanan AI (tidak a
 $string['responseinvalidaimagecreate'] = 'Tidak dapat membuat file gambar.';
 $string['rest_enabled'] = 'Protokol REST diaktifkan';
 $string['service'] = 'Layanan';
+$string['siteconfig_conflict'] = 'The limits of this site are registered with the Datacurso services under another key, so the new limits were not accepted. Datacurso support has to reset the registration of this site; contact them with the site address.';
 $string['siteconfig_syncfailed'] = 'The settings were saved, but the limits could not be sent to the Datacurso services. They are sent again the next time you save and by the daily task.';
 $string['task_sync_site_config'] = 'Send the limits of the site to the Datacurso services';
 $string['tokenmanagerurl'] = 'Token manager URL (development)';

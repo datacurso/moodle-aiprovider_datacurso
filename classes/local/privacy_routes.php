@@ -38,14 +38,22 @@ final class privacy_routes {
     /**
      * Whether a path is a privacy route.
      *
-     * The query string and the fragment are ignored and the slashes around the path are normalised.
+     * The query string and the fragment are ignored, and one slash before and one after the path are allowed. A path
+     * with an empty segment (`//`), a dot segment (`.` or `..`), an encoded character (`%`), a backslash or a control
+     * character is never a privacy route: the URL that is really requested could be a different one, so the route is
+     * counted like any other.
      *
      * @param string $path Endpoint path, relative to the base URL of the client.
      * @return bool
      */
     public static function is_privacy_path(string $path): bool {
-        $clean = trim((string) strtok($path, '?#'), '/');
-        if ($clean === '') {
+        $clean = (string) strtok($path, '?#');
+        if (preg_match('#[%\\\\\x00-\x1f\x7f]#', $clean) === 1) {
+            return false;
+        }
+        $clean = preg_replace('#^/#', '', $clean);
+        $clean = preg_replace('#/$#', '', $clean);
+        if ($clean === '' || self::has_unsafe_segment($clean)) {
             return false;
         }
         $clean = '/' . $clean;
@@ -53,5 +61,28 @@ final class privacy_routes {
             return true;
         }
         return preg_match(self::PATTERN, $clean) === 1;
+    }
+
+    /**
+     * Whether a path has a dot segment (`.` or `..`), which could make the request reach another route.
+     *
+     * @param string $path Endpoint path; its query string and fragment are ignored.
+     * @return bool
+     */
+    public static function has_dot_segment(string $path): bool {
+        $segments = explode('/', (string) strtok($path, '?#'));
+        return in_array('.', $segments, true) || in_array('..', $segments, true);
+    }
+
+    /**
+     * Whether a path has an empty segment or a dot segment.
+     *
+     * @param string $path Path without its first and last slash.
+     * @return bool
+     */
+    private static function has_unsafe_segment(string $path): bool {
+        return in_array('', explode('/', $path), true)
+            || in_array('.', explode('/', $path), true)
+            || in_array('..', explode('/', $path), true);
     }
 }

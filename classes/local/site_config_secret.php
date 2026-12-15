@@ -47,12 +47,42 @@ final class site_config_secret {
         return self::is_well_formed(get_config(self::PLUGIN, self::SECRET));
     }
 
+    /** @var int Seconds to wait for the lock that protects the creation of the secret. */
+    public const LOCK_TIMEOUT = 10;
+
     /**
      * The secret of the site, created on first use.
      *
+     * The secret is created under a Moodle lock and read again once the lock is held, so two first registrations that
+     * run at the same time (cron and a save) end up with the same secret and never with two.
+     *
+     * @param int $locktimeout Seconds to wait for the lock.
      * @return string 64 lowercase hexadecimal characters.
+     * @throws \moodle_exception locktimeout when the lock cannot be obtained; no secret is created then.
      */
-    public static function get_or_create(): string {
+    public static function get_or_create(int $locktimeout = self::LOCK_TIMEOUT): string {
+        $stored = get_config(self::PLUGIN, self::SECRET);
+        if (self::is_well_formed($stored)) {
+            return (string) $stored;
+        }
+
+        $lock = \core\lock\lock_config::get_lock_factory(self::PLUGIN)->get_lock('site_config_secret', $locktimeout);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+        try {
+            return self::create_if_missing();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Create the secret unless another request created it while this one waited for the lock.
+     *
+     * @return string
+     */
+    private static function create_if_missing(): string {
         $stored = get_config(self::PLUGIN, self::SECRET);
         if (self::is_well_formed($stored)) {
             return (string) $stored;

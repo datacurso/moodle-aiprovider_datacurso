@@ -59,6 +59,17 @@ final class privacy_routes_test extends \advanced_testcase {
             'privacy as a prefix of a word' => ['/privacyx/erase', false],
             'purge as a prefix' => ['/chat/sessions/purgeall', false],
             'empty' => ['', false],
+            'dot dot segment' => ['/privacy/../certificate/answer', false],
+            'dot dot after service' => ['/x/privacy/../certificate/answer', false],
+            'dot segment' => ['/privacy/./x', false],
+            'leading double slash' => ['//privacy/erase', false],
+            'empty segment inside' => ['/privacy//erase', false],
+            'dot dot before privacy' => ['/../privacy/erase', false],
+            'encoded dots' => ['/privacy/%2e%2e/x', false],
+            'encoded slash' => ['/privacy%2ferase', false],
+            'backslash' => ['/privacy\\erase', false],
+            'control character' => ["/privacy/erase\n", false],
+            'purge with dot dot' => ['/chat/sessions/purge/../x', false],
         ];
     }
 
@@ -80,6 +91,28 @@ final class privacy_routes_test extends \advanced_testcase {
         $this->assertNull(request_limiter::resolve_counter('/chat/sessions/purge', 'local_dttutor'));
         $this->assertNull(request_limiter::resolve_counter('/forum/privacy/delete'));
         $this->assertSame('local_dttutor', request_limiter::resolve_counter('/chat/start/v2'));
+    }
+
+    /**
+     * A path with dot segments is refused before anything is sent: it could reach another route than the one it names.
+     */
+    public function test_dot_segments_are_refused_before_sending(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        set_config('licensekey', 'test-key', 'aiprovider_datacurso');
+        $curl = new fake_curl();
+        $client = new fake_transport_client($curl);
+
+        foreach (['/privacy/../provider/chat/completions', '/privacy/./x', '/chat/sessions/purge/../x'] as $path) {
+            try {
+                $client->request('POST', $path, []);
+                $this->fail('A path with dot segments must be refused: ' . $path);
+            } catch (\moodle_exception $e) {
+                $this->assertSame('invalidrequestpath', $e->errorcode);
+            }
+        }
+        $this->assertSame([], $curl->calls);
     }
 
     /**

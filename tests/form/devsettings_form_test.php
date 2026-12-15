@@ -245,7 +245,6 @@ final class devsettings_form_test extends \advanced_testcase {
 
         devsettings_form::save((object) ['tokenmanagerurl' => ' https://tm.example.com ']);
         $this->assertSame('https://tm.example.com', get_config('aiprovider_datacurso', 'tokenmanagerurl'));
-        $this->assertSame('https://tm.example.com', \aiprovider_datacurso\local\service\site_config_service::base_url());
 
         devsettings_form::save((object) ['tokenmanagerurl' => '']);
         $this->assertFalse(get_config('aiprovider_datacurso', 'tokenmanagerurl'));

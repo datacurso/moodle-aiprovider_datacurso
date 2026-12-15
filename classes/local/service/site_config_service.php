@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\site_config_body;
 use aiprovider_datacurso\local\site_config_secret;
+use aiprovider_datacurso\local\transport_policy;
 
 /**
  * Registers the configuration of the site with the token manager, signed with the signing secret of the site.
@@ -52,6 +53,9 @@ class site_config_service {
 
     /** @var string Result: the site has no license key, so there is nothing to register. */
     public const ERROR_NO_LICENSE = 'nolicense';
+
+    /** @var string Result: the token manager already has another key for this site (HTTP 409). */
+    public const ERROR_CONFLICT = 'siteconfigconflict';
 
     /** @var string Result: the provider is disabled, so nothing is sent. */
     public const ERROR_DISABLED = 'providerdisabled';
@@ -99,7 +103,8 @@ class site_config_service {
         if ($code === null || $code === self::ERROR_NO_LICENSE || $code === self::ERROR_DISABLED) {
             return;
         }
-        \core\notification::warning(get_string('siteconfig_syncfailed', self::PLUGIN));
+        $message = $code === self::ERROR_CONFLICT ? 'siteconfig_conflict' : 'siteconfig_syncfailed';
+        \core\notification::warning(get_string($message, self::PLUGIN));
     }
 
     /**
@@ -119,8 +124,21 @@ class site_config_service {
             site_config_secret::mark_registered($licensekey);
             return null;
         } catch (\Throwable $e) {
-            return request_audit::error_code($e);
+            return self::code_of($e);
         }
+    }
+
+    /**
+     * The error code of a failure; an HTTP 409 has its own code, because only Datacurso support can solve it.
+     *
+     * @param \Throwable $error What went wrong.
+     * @return string
+     */
+    private static function code_of(\Throwable $error): string {
+        if ($error instanceof \moodle_exception && $error->errorcode === 'httperror' && (int) $error->a === 409) {
+            return self::ERROR_CONFLICT;
+        }
+        return request_audit::error_code($error);
     }
 
     /**
@@ -153,13 +171,17 @@ class site_config_service {
     }
 
     /**
-     * URL of the token manager: the one configured, otherwise the one of the AI services of the region of the license.
+     * URL of the token manager: the one configured when the developer flag of config.php is on, otherwise the one of
+     * the AI services of the region of the license.
+     *
+     * The setting receives the license key and the signing secret, so it is ignored on a site that is not in
+     * development mode (`$CFG->aiprovider_datacurso_allow_insecure_transport`).
      *
      * @return string
      */
     public static function base_url(): string {
         $configured = trim((string) get_config(self::PLUGIN, self::URL_SETTING));
-        if ($configured !== '') {
+        if ($configured !== '' && transport_policy::allows_insecure_transport()) {
             return $configured;
         }
         return ai_services_api::configured_base_url(license_region::is_european());

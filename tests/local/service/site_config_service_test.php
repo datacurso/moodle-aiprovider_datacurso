@@ -215,7 +215,7 @@ final class site_config_service_test extends \advanced_testcase {
     public static function failures_provider(): array {
         return [
             'signature refused' => ['{"detail":"invalid_signature"}', 401, '', 'httperror'],
-            'site already has a key' => ['{"detail":"conflict"}', 409, '', 'httperror'],
+            'site already has a key' => ['{"detail":"conflict"}', 409, '', 'siteconfigconflict'],
             'server error' => ['{"detail":"boom"}', 500, '', 'httperror'],
             'no answer' => ['', 0, 'Could not resolve host', 'emptyresponse'],
         ];
@@ -311,5 +311,78 @@ final class site_config_service_test extends \advanced_testcase {
         $this->make_service($curl)->sync_with_notice();
 
         $this->assertCount(0, \core\notification::fetch());
+    }
+
+    /**
+     * A 409 is kept as its own error code, the secret is not replaced and it is sent again unchanged.
+     */
+    public function test_a_conflict_is_kept_and_the_secret_is_never_regenerated(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"site_config_conflict"}', 409);
+        $curl->enqueue('{"detail":"site_config_conflict"}', 409);
+        $service = $this->make_service($curl);
+
+        $this->assertSame(site_config_service::ERROR_CONFLICT, $service->sync());
+        $secret = get_config('aiprovider_datacurso', 'config_signing_secret');
+        $this->assertSame(site_config_service::ERROR_CONFLICT, get_config('aiprovider_datacurso', 'siteconfig_lasterror'));
+
+        $this->assertSame(site_config_service::ERROR_CONFLICT, $service->sync());
+        $this->resetDebugging();
+        $this->assertSame($secret, get_config('aiprovider_datacurso', 'config_signing_secret'));
+        $this->assertSame($secret, json_decode($curl->calls[1]['params'], true)['signing_secret']);
+    }
+
+    /**
+     * Saving after a conflict shows the notice that says the site is registered with another key.
+     */
+    public function test_a_conflict_shows_the_registered_with_another_key_notice(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"site_config_conflict"}', 409);
+
+        $this->make_service($curl)->sync_with_notice();
+        $this->resetDebugging();
+
+        $notifications = \core\notification::fetch();
+        $this->assertCount(1, $notifications);
+        $this->assertSame(get_string('siteconfig_conflict', 'aiprovider_datacurso'), $notifications[0]->get_message());
+    }
+
+    /**
+     * The provider settings page keeps showing the notice until a registration succeeds.
+     */
+    public function test_the_provider_page_shows_the_conflict_until_it_is_solved(): void {
+        $this->assertNull(\aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('aiprovider_datacurso'));
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"site_config_conflict"}', 409);
+        $curl->enqueue('{"ok":true}');
+        $service = $this->make_service($curl);
+
+        $service->sync();
+        $this->resetDebugging();
+        $this->assertSame(
+            get_string('siteconfig_conflict', 'aiprovider_datacurso'),
+            \aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('aiprovider_datacurso')
+        );
+        $this->assertNull(\aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('local_forum_ai'));
+
+        $service->sync();
+        $this->assertNull(\aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('aiprovider_datacurso'));
+    }
+
+    /**
+     * The token manager URL is used only with the developer flag of config.php; otherwise it is ignored.
+     */
+    public function test_the_token_manager_url_needs_the_developer_flag(): void {
+        global $CFG;
+        set_config('tokenmanagerurl', 'https://tm.example.com', 'aiprovider_datacurso');
+        set_config('licenseregion', 0, 'aiprovider_datacurso');
+        set_config('licenseregion_key', hash('sha256', 'key-a'), 'aiprovider_datacurso');
+        set_config('licenseregion_checked', time(), 'aiprovider_datacurso');
+
+        unset($CFG->aiprovider_datacurso_allow_insecure_transport);
+        $this->assertNotSame('https://tm.example.com', site_config_service::base_url());
+
+        $CFG->aiprovider_datacurso_allow_insecure_transport = true;
+        $this->assertSame('https://tm.example.com', site_config_service::base_url());
     }
 }

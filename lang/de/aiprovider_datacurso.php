@@ -164,6 +164,7 @@ $string['id'] = 'ID';
 $string['insecuretransport'] = 'Der Datacurso-Dienst ist nur über eine sichere Verbindung (HTTPS) erreichbar. Bitte wenden Sie sich an die Administration der Website.';
 $string['installed'] = 'Installiert';
 $string['invalidlicensekey'] = 'Der Lizenzschlüssel ist abgelaufen oder ungültig. Bitte gehen Sie zu <a href="https://shop.datacurso.com/index.php?m=tokens_manager" target="_blank">Kredite verwalten</a> im Datacurso-Shop, um Ihre Lizenz zu erneuern oder eine neue zu erwerben.';
+$string['invalidrequestpath'] = 'The request was not sent: its path contains a relative segment (. or ..).';
 $string['invalidsuiteplugin'] = 'Die Komponente "{$a}" ist kein Plugin der Datacurso-Suite.';
 $string['json_encode_failed'] = 'JSON-Codierung fehlgeschlagen';
 $string['jsondecodeerror'] = 'Fehler beim Verarbeiten der Antwort von der Datacurso-API: {$a}';
@@ -317,6 +318,7 @@ $string['responseinvalidaimage'] = 'Ungültige Antwort vom KI-Dienst (kein Bild)
 $string['responseinvalidaimagecreate'] = 'Bilddatei konnte nicht erstellt werden.';
 $string['rest_enabled'] = 'REST-Protokoll aktiviert';
 $string['service'] = 'Dienst';
+$string['siteconfig_conflict'] = 'The limits of this site are registered with the Datacurso services under another key, so the new limits were not accepted. Datacurso support has to reset the registration of this site; contact them with the site address.';
 $string['siteconfig_syncfailed'] = 'The settings were saved, but the limits could not be sent to the Datacurso services. They are sent again the next time you save and by the daily task.';
 $string['task_sync_site_config'] = 'Send the limits of the site to the Datacurso services';
 $string['tokenmanagerurl'] = 'Token manager URL (development)';
