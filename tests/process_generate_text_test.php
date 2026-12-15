@@ -156,6 +156,26 @@ final class process_generate_text_test extends \advanced_testcase {
     }
 
     /**
+     * A reset time far in the future is not shown as a retry time.
+     */
+    public function test_rate_limit_error_ignores_an_out_of_range_reset_time(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->set_mock_http([
+            new Response(403, [], '{"detail":"rate_limit_exceeded","reset_at":99999999999}'),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertStringNotContainsString(
+            userdate(99999999999, get_string('strftimedatetime', 'langconfig')),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
      * A 429 of the service for the request limit gives the same message as the limit counted on the site.
      */
     public function test_429_request_limit_gives_the_message_of_the_site_limit(): void {

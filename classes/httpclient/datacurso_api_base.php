@@ -591,7 +591,8 @@ class datacurso_api_base {
             $decodedresponse = json_decode($response, true);
             $detail = $decodedresponse['detail'] ?? '';
             if ($detail === 'rate_limit_exceeded') {
-                $resetat = (int)($decodedresponse['reset_at'] ?? 0);
+                $rawresetat = $decodedresponse['reset_at'] ?? 0;
+                $resetat = service_refusal::bounded_reset_at($rawresetat);
                 debugging('Rate limit exceeded for this service', DEBUG_DEVELOPER);
                 if ($resetat > 0) {
                     throw new request_limit_exceeded($resetat);

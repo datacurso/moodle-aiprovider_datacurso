@@ -34,6 +34,29 @@ final class service_refusal {
     /** @var string Reason: the user already has a request running. */
     public const REASON_IN_PROGRESS = 'request_in_progress';
 
+    /** @var int Furthest ahead, in seconds, that a reset time of a service is believed. */
+    public const MAX_RESET_AHEAD = DAYSECS;
+
+    /**
+     * A reset time of a service that can be trusted.
+     *
+     * The value comes from the network, so only a number between now and 24 hours ahead is kept; anything else
+     * (a past time, a huge or non numeric value) is dropped.
+     *
+     * @param mixed $value The `reset_at` value of the answer, as decoded.
+     * @return int Unix time, or 0 when the value is missing or out of range.
+     */
+    public static function bounded_reset_at(mixed $value): int {
+        if (!is_int($value) && !is_float($value)) {
+            return 0;
+        }
+        $now = time();
+        if ($value <= $now || $value > $now + self::MAX_RESET_AHEAD) {
+            return 0;
+        }
+        return (int) $value;
+    }
+
     /**
      * Exception for the body of a 429 answer.
      *
@@ -44,7 +67,8 @@ final class service_refusal {
     public static function from_too_many_requests(string $body): ?\moodle_exception {
         $decoded = json_decode($body, true);
         $detail = is_array($decoded) ? ($decoded['detail'] ?? null) : null;
-        $resetat = is_array($decoded) ? (int) ($decoded['reset_at'] ?? 0) : 0;
+        $rawresetat = is_array($decoded) ? ($decoded['reset_at'] ?? 0) : 0;
+        $resetat = self::bounded_reset_at($rawresetat);
 
         if ($detail === self::REASON_IN_PROGRESS) {
             return new request_in_progress(self::reset_or_default($resetat));

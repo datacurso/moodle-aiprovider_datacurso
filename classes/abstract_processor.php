@@ -283,7 +283,8 @@ abstract class abstract_processor extends process_base {
         if ($status === 403 && isset($decoded->detail)) {
             $actionable = null;
             if ($decoded->detail === 'rate_limit_exceeded') {
-                $resetat = (int)($decoded->reset_at ?? 0);
+                $rawresetat = $decoded->reset_at ?? 0;
+                $resetat = \aiprovider_datacurso\local\service_refusal::bounded_reset_at($rawresetat);
                 $retryat = $resetat > 0
                     ? userdate($resetat, get_string('strftimedatetime', 'langconfig'))
                     : '';
