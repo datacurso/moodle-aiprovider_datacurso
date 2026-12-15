@@ -123,8 +123,34 @@ class request_limiter {
         ?string $callercomponent = null,
         bool $followup = false
     ): int {
+        return self::reserve_for_path($path, $userid, $now, $callercomponent, $followup)->resetat;
+    }
+
+    /**
+     * Count a request of a user to the counter the path belongs to, and say what was counted.
+     *
+     * Same as {@see consume_for_path()}, but the result can give the use back with {@see refund()} when the request
+     * is refused by the service without running.
+     *
+     * @param string $path Request path starting with '/'.
+     * @param int $userid Moodle user id, 0 when there is none.
+     * @param int|null $now Current time, for tests.
+     * @param string|null $callercomponent Frankenstyle name of the plugin that makes the request, when known.
+     * @param bool $followup True when the caller says, server side, that the request continues a flow already counted.
+     * @return request_use
+     */
+    public static function reserve_for_path(
+        string $path,
+        int $userid,
+        ?int $now = null,
+        ?string $callercomponent = null,
+        bool $followup = false
+    ): request_use {
         $counterid = self::resolve_counter($path, $callercomponent);
-        return $counterid === null ? 0 : self::consume($counterid, $userid, $now, self::LOCK_TIMEOUT, $followup);
+        if ($counterid === null) {
+            return request_use::uncounted();
+        }
+        return self::reserve($counterid, $userid, $now, self::LOCK_TIMEOUT, $followup);
     }
 
     /**
@@ -146,14 +172,32 @@ class request_limiter {
         int $locktimeout = self::LOCK_TIMEOUT,
         bool $followup = false
     ): int {
-        global $DB;
+        return self::reserve($serviceid, $userid, $now, $locktimeout, $followup)->resetat;
+    }
 
+    /**
+     * Count a request of a user to a service, and say what was counted.
+     *
+     * @param string|null $serviceid Service id, null when the path belongs to none.
+     * @param int $userid Moodle user id, 0 when there is none.
+     * @param int|null $now Current time, for tests.
+     * @param int $locktimeout Seconds to wait for the lock.
+     * @param bool $followup See {@see consume()}.
+     * @return request_use What the limit did: refused, counted a use or counted nothing.
+     */
+    public static function reserve(
+        ?string $serviceid,
+        int $userid,
+        ?int $now = null,
+        int $locktimeout = self::LOCK_TIMEOUT,
+        bool $followup = false
+    ): request_use {
         if ($serviceid === null || $serviceid === '' || $userid <= 0) {
-            return 0;
+            return request_use::uncounted();
         }
         $settings = limit_settings::get_request_settings($serviceid);
         if (!$settings['enable']) {
-            return 0;
+            return request_use::uncounted();
         }
 
         $now ??= time();
@@ -162,39 +206,98 @@ class request_limiter {
         $lock = \core\lock\lock_config::get_lock_factory('aiprovider_datacurso')
             ->get_lock(self::lock_resource($userid, $serviceid), $locktimeout);
         if (!$lock) {
-            return $now + self::LOCK_RETRY_AFTER;
+            return request_use::refused($now + self::LOCK_RETRY_AFTER);
         }
 
         try {
-            $row = $DB->get_record(self::TABLE, ['userid' => $userid, 'service' => $serviceid]);
-            if ($followup && $row && (int) $row->requests > 0 && (int) $row->windowstart + $window > $now) {
-                return 0;
-            }
-            if (!$row) {
-                $DB->insert_record(self::TABLE, (object) [
-                    'userid' => $userid,
-                    'service' => $serviceid,
-                    'windowstart' => $now,
-                    'requests' => 1,
-                    'timemodified' => $now,
-                ]);
-                return 0;
-            }
-
-            if ((int) $row->windowstart + $window <= $now) {
-                $row->windowstart = $now;
-                $row->requests = 1;
-            } else if ((int) $row->requests < $settings['limit']) {
-                $row->requests = (int) $row->requests + 1;
-            } else {
-                return (int) $row->windowstart + $window;
-            }
-            $row->timemodified = $now;
-            $DB->update_record(self::TABLE, $row);
-            return 0;
+            return self::count_under_lock($serviceid, $userid, $now, $window, (int) $settings['limit'], $followup);
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Give back the use a request counted, because the service refused it without running it.
+     *
+     * Only a use that was counted is given back, once, and only while it belongs to the window that is still open: a
+     * use of a window that already ended is not taken from the next one. Without the lock the use stays counted,
+     * which is the safe side of the limit.
+     *
+     * @param request_use $use What {@see reserve()} returned for the request.
+     * @return void
+     */
+    public static function refund(request_use $use): void {
+        global $DB;
+
+        if (!$use->is_refundable()) {
+            return;
+        }
+        $lock = \core\lock\lock_config::get_lock_factory('aiprovider_datacurso')
+            ->get_lock(self::lock_resource($use->userid, $use->serviceid), self::LOCK_TIMEOUT);
+        if (!$lock) {
+            return;
+        }
+
+        try {
+            $row = $DB->get_record(self::TABLE, ['userid' => $use->userid, 'service' => $use->serviceid]);
+            if ($row && (int) $row->windowstart === $use->windowstart && (int) $row->requests > 0) {
+                $row->requests = (int) $row->requests - 1;
+                $row->timemodified = time();
+                $DB->update_record(self::TABLE, $row);
+            }
+            $use->mark_refunded();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Take a use of the counter, with the lock of the user and service held.
+     *
+     * @param string $serviceid Service id.
+     * @param int $userid Moodle user id.
+     * @param int $now Current time.
+     * @param int $window Window length in seconds.
+     * @param int $limit Requests allowed per window.
+     * @param bool $followup See {@see consume()}.
+     * @return request_use
+     */
+    private static function count_under_lock(
+        string $serviceid,
+        int $userid,
+        int $now,
+        int $window,
+        int $limit,
+        bool $followup
+    ): request_use {
+        global $DB;
+
+        $row = $DB->get_record(self::TABLE, ['userid' => $userid, 'service' => $serviceid]);
+        if ($followup && $row && (int) $row->requests > 0 && (int) $row->windowstart + $window > $now) {
+            return request_use::uncounted();
+        }
+        if (!$row) {
+            $DB->insert_record(self::TABLE, (object) [
+                'userid' => $userid,
+                'service' => $serviceid,
+                'windowstart' => $now,
+                'requests' => 1,
+                'timemodified' => $now,
+            ]);
+            return new request_use(0, true, $serviceid, $userid, $now);
+        }
+
+        if ((int) $row->windowstart + $window <= $now) {
+            $row->windowstart = $now;
+            $row->requests = 1;
+        } else if ((int) $row->requests < $limit) {
+            $row->requests = (int) $row->requests + 1;
+        } else {
+            return request_use::refused((int) $row->windowstart + $window);
+        }
+        $row->timemodified = $now;
+        $DB->update_record(self::TABLE, $row);
+        return new request_use(0, true, $serviceid, $userid, (int) $row->windowstart);
     }
 
     /**
