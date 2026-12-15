@@ -16,11 +16,13 @@
 
 namespace aiprovider_datacurso;
 
+use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\request_in_progress;
 use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\request_use;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
@@ -48,6 +50,9 @@ abstract class abstract_processor extends process_base {
 
     /** @var string Error code of the last error answer, recorded in the audit log. */
     private string $apierrorcode = 'httperror';
+
+    /** @var request_use|null What the request limit counted for the request being sent, see handle_api_error(). */
+    private ?request_use $requestuse = null;
 
     /**
      * Returns the endpoint of the specific AI service.
@@ -202,7 +207,8 @@ abstract class abstract_processor extends process_base {
 
         // The per-user request limit is counted here, before anything is sent: a refusal reaches the caller as the
         // same rate limit error the service gives, and nothing leaves Moodle.
-        $resetat = request_limiter::consume_for_path($path, $limiteduserid);
+        $this->requestuse = request_limiter::reserve_for_path($path, $limiteduserid);
+        $resetat = $this->requestuse->resetat;
         if ($resetat > 0) {
             $message = request_limiter::get_refusal_message($resetat);
             $audit->refused(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso'));
@@ -224,6 +230,7 @@ abstract class abstract_processor extends process_base {
                             'Content-Type' => 'application/json',
                             'License-Key' => $licensekey,
                         ],
+                        $this->get_site_headers(),
                         $ratelimitheaders
                     ),
                     RequestOptions::JSON => $this->build_request_body($userid),
@@ -255,6 +262,33 @@ abstract class abstract_processor extends process_base {
     }
 
     /**
+     * Headers that tell the service which site makes the request.
+     *
+     * The text and image routes forward their body to the model, so the site travels in headers, which the plugins
+     * service reads (`X-Site-Id` and `X-Site-Url`) to find the limits the site registered.
+     *
+     * @return array<string, string>
+     */
+    private function get_site_headers(): array {
+        global $CFG;
+        return [
+            'X-Site-Id' => datacurso_api_base::get_site_uuid(),
+            'X-Site-Url' => $CFG->wwwroot,
+        ];
+    }
+
+    /**
+     * Give back the use the site counted for the request being sent, when the service refused it.
+     *
+     * @return void
+     */
+    private function give_back_refused_use(): void {
+        if ($this->requestuse !== null) {
+            request_limiter::refund($this->requestuse);
+        }
+    }
+
+    /**
      * Handles error responses returned by the AI service.
      *
      * @param ResponseInterface $response HTTP response from the service.
@@ -270,6 +304,7 @@ abstract class abstract_processor extends process_base {
         // messages and error codes as the limit counted on this site (a 403 here, like those).
         $refusal = $status === 429 ? service_refusal::from_too_many_requests((string) $body) : null;
         if ($refusal !== null) {
+            $this->give_back_refused_use();
             $this->apierrorcode = $refusal->errorcode;
             return [
                 'success' => false,
