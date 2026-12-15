@@ -32,6 +32,21 @@ final class request_use {
     /** @var bool Whether the use was already given back. */
     private bool $refunded = false;
 
+    /** @var int 0 when the request may be sent, else the moment (unix time) the user may try again. */
+    public readonly int $resetat;
+
+    /** @var bool Whether the request took a use of the counter. */
+    public readonly bool $counted;
+
+    /** @var string Counter the use was taken from, empty when none. */
+    public readonly string $serviceid;
+
+    /** @var int Moodle user the use was taken for. */
+    public readonly int $userid;
+
+    /** @var int Start of the window the use belongs to. */
+    public readonly int $windowstart;
+
     /**
      * Constructor.
      *
@@ -42,12 +57,17 @@ final class request_use {
      * @param int $windowstart Start of the window the use belongs to.
      */
     public function __construct(
-        public readonly int $resetat,
-        public readonly bool $counted = false,
-        public readonly string $serviceid = '',
-        public readonly int $userid = 0,
-        public readonly int $windowstart = 0
+        int $resetat,
+        bool $counted = false,
+        string $serviceid = '',
+        int $userid = 0,
+        int $windowstart = 0
     ) {
+        $this->resetat = $resetat;
+        $this->counted = $counted;
+        $this->serviceid = $serviceid;
+        $this->userid = $userid;
+        $this->windowstart = $windowstart;
     }
 
     /**
