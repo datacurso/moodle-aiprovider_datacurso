@@ -129,4 +129,31 @@ final class site_config_body_test extends \advanced_testcase {
         $this->assertSame(7200, $body['request_limits']['local_assign_ai']['window_seconds']);
         $this->assertDebuggingCalledCount(1);
     }
+
+    /**
+     * The credit limit and its window are clamped to the range the token manager accepts, with a developer notice.
+     */
+    public function test_out_of_range_credit_limit_is_clamped_to_the_server_range(): void {
+        $this->resetAfterTest();
+        limit_settings::save_credit_settings('aiprovider_datacurso', true, 20000000000, 999, 'days', []);
+
+        $credit = site_config_body::build()['credit_limit'];
+
+        $this->assertSame(10000000000, $credit['limit']);
+        $this->assertSame(366 * 86400, $credit['window_seconds']);
+        $this->assertDebuggingCalledCount(1);
+    }
+
+    /**
+     * A credit limit inside the range is sent as saved, with no notice.
+     */
+    public function test_credit_limit_inside_the_range_is_not_clamped(): void {
+        $this->resetAfterTest();
+        limit_settings::save_credit_settings('aiprovider_datacurso', true, 10000000000, 366, 'days', []);
+
+        $credit = site_config_body::build()['credit_limit'];
+
+        $this->assertSame(10000000000, $credit['limit']);
+        $this->assertSame(366 * 86400, $credit['window_seconds']);
+    }
 }

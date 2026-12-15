@@ -34,6 +34,9 @@ final class site_config_body {
     /** @var int Highest limit the token manager accepts for a counter. */
     public const MAX_LIMIT = 10000000;
 
+    /** @var int Highest credit limit the token manager accepts (a thousand times the request limit). */
+    public const MAX_CREDIT_LIMIT = 10000000000;
+
     /** @var int Longest window, in seconds, that the token manager accepts (366 days). */
     public const MAX_WINDOW_SECONDS = 366 * DAYSECS;
 
@@ -115,13 +118,16 @@ final class site_config_body {
      */
     private static function credit_limit(): array {
         $settings = limit_settings::get_credit_settings('aiprovider_datacurso');
+        $limit = (int) $settings['limit'];
+        $window = limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']);
+        $clamped = [min(self::MAX_CREDIT_LIMIT, $limit), min(self::MAX_WINDOW_SECONDS, $window)];
+        if ($clamped !== [$limit, $window]) {
+            debugging('The credit limit is out of the range of the services and was clamped', DEBUG_DEVELOPER);
+        }
         return [
             'enable' => (bool) $settings['enable'],
-            'limit' => (int) $settings['limit'],
-            'window_seconds' => min(
-                self::MAX_WINDOW_SECONDS,
-                limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit'])
-            ),
+            'limit' => $clamped[0],
+            'window_seconds' => $clamped[1],
         ];
     }
 }
