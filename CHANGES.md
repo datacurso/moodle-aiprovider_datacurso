@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+- **Privacy declarations and README no longer claim what the code does not support**
+  The course service declaration now names the third-party model provider (DeepInfra by default, or Google Gemini). The README retention section drops the unverified claims of ephemeral service logs, a 55-day provider retention and Frankfurt hosting, and states what the services' code shows. Earlier entries that say remote erasure is handled through support describe those versions and are left unchanged.
+
 ## [1.10.1] - 2026-12-01
 
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.

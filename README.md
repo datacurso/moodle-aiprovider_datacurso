@@ -338,12 +338,17 @@ the service, the credits and the cost detail to the consumption API of the shop.
 
 ### Retention and location
 
-- The request logs of the services are ephemeral: they are deleted every time the services are updated.
+- The course service keeps its logs for 30 days, without the user, the email, the license key or the texts. The AI
+  services and the token manager write log lines with the user pseudonym, the site and the consumption. How long those
+  lines are kept depends on the deployment and is not set by this plugin.
 - Token consumption is kept while the license exists.
 - The assignment grading service processes submissions in memory and does not store them.
-- The language models are used in paid mode (Gemini API): the model provider does not use the data for training and
-  keeps logs for about 55 days for abuse detection and legal compliance.
-- The services for the European Union are hosted in Frankfurt (AWS `eu-central-1`).
+- The services hand the text of the requests to the language model of a third party: the AI services use Google
+  Gemini (paid mode) or OpenAI, and the course service uses DeepInfra by default (DeepSeek and Qwen models) or Google
+  Gemini. How long each model provider keeps the data and where it processes it is set by its own terms and by the
+  deployment of the services; this plugin does not verify it.
+- The license decides whether a site uses the European Union address of the services. The country and the cloud region
+  where each service and its databases run are set by the deployment and are not verified by this plugin.
 
 ## License ##
 
