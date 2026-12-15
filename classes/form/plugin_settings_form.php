@@ -439,9 +439,10 @@ class plugin_settings_form extends \moodleform {
     }
 
     /**
-     * Notice for the provider's settings page when the limits of the site are registered with another key.
+     * Notice for the provider's settings page when the last registration of the limits of the site failed.
      *
-     * Only Datacurso support can reset that registration; the plugin never replaces its secret by itself.
+     * A conflict is solved only by Datacurso support (the plugin never replaces its secret by itself); a refused
+     * license or signature and any other failure are shown with their code until a registration succeeds.
      *
      * @param string $component Frankenstyle component name of the page.
      * @return string|null Null when there is nothing to tell.
@@ -450,11 +451,35 @@ class plugin_settings_form extends \moodleform {
         if (!provider_settings::is_provider($component)) {
             return null;
         }
-        $code = get_config('aiprovider_datacurso', site_config_service::LAST_ERROR);
-        if ($code !== site_config_service::ERROR_CONFLICT) {
+        $code = (string) get_config('aiprovider_datacurso', site_config_service::LAST_ERROR);
+        if ($code === '') {
             return null;
         }
-        return get_string('siteconfig_conflict', 'aiprovider_datacurso');
+        if ($code === site_config_service::ERROR_CONFLICT) {
+            return get_string('siteconfig_conflict', 'aiprovider_datacurso');
+        }
+        if ($code === site_config_service::ERROR_UNAUTHORIZED) {
+            return get_string('siteconfig_unauthorized', 'aiprovider_datacurso');
+        }
+        return get_string('siteconfig_lasterror', 'aiprovider_datacurso', $code);
+    }
+
+    /**
+     * Line for the provider's settings page with the time of the last successful registration of the limits.
+     *
+     * @param string $component Frankenstyle component name of the page.
+     * @return string|null Null when the page is not the provider's, or no registration ever succeeded.
+     */
+    public static function get_registration_status(string $component): ?string {
+        if (!provider_settings::is_provider($component)) {
+            return null;
+        }
+        $lastsync = (int) get_config('aiprovider_datacurso', site_config_service::LAST_SYNC);
+        if ($lastsync <= 0) {
+            return null;
+        }
+        $when = userdate($lastsync, get_string('strftimedatetime', 'langconfig'));
+        return get_string('siteconfig_lastsync', 'aiprovider_datacurso', $when);
     }
 
     /**

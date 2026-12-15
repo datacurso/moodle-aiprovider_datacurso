@@ -93,7 +93,7 @@ final class site_config_service_test extends \advanced_testcase {
         $this->assertSame('key-a', $headers['License-Key']);
         $expected = hash_hmac(
             'sha256',
-            $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . $body,
+            $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . "POST\n/site-config\n" . $body,
             $secret
         );
         $this->assertSame($expected, $headers['X-Config-Signature']);
@@ -137,7 +137,7 @@ final class site_config_service_test extends \advanced_testcase {
         $this->assertSame(
             hash_hmac(
                 'sha256',
-                $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . $second['params'],
+                $headers['X-Config-Timestamp'] . "\n" . $headers['X-Config-Nonce'] . "\n" . "POST\n/site-config\n" . $second['params'],
                 $secret
             ),
             $headers['X-Config-Signature']
@@ -214,7 +214,7 @@ final class site_config_service_test extends \advanced_testcase {
      */
     public static function failures_provider(): array {
         return [
-            'signature refused' => ['{"detail":"invalid_signature"}', 401, '', 'httperror'],
+            'signature refused' => ['{"detail":"invalid_signature"}', 401, '', 'siteconfigunauthorized'],
             'site already has a key' => ['{"detail":"conflict"}', 409, '', 'siteconfigconflict'],
             'server error' => ['{"detail":"boom"}', 500, '', 'httperror'],
             'no answer' => ['', 0, 'Could not resolve host', 'emptyresponse'],
@@ -367,6 +367,57 @@ final class site_config_service_test extends \advanced_testcase {
 
         $service->sync();
         $this->assertNull(\aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('aiprovider_datacurso'));
+    }
+
+    /**
+     * A refused signature or license has its own notice, so the administrator knows it is not a passing failure.
+     */
+    public function test_an_unauthorized_registration_shows_its_own_notice(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"invalid_signature"}', 401);
+
+        $this->make_service($curl)->sync_with_notice();
+        $this->resetDebugging();
+
+        $notifications = \core\notification::fetch();
+        $this->assertCount(1, $notifications);
+        $this->assertSame(get_string('siteconfig_unauthorized', 'aiprovider_datacurso'), $notifications[0]->get_message());
+        $this->assertSame(
+            get_string('siteconfig_unauthorized', 'aiprovider_datacurso'),
+            \aiprovider_datacurso\form\plugin_settings_form::get_registration_notice('aiprovider_datacurso')
+        );
+    }
+
+    /**
+     * Any other failure is shown on the provider page with its code, and the last success with its date.
+     */
+    public function test_the_provider_page_shows_the_last_error_and_the_last_sync(): void {
+        $form = \aiprovider_datacurso\form\plugin_settings_form::class;
+        $this->assertNull($form::get_registration_status('aiprovider_datacurso'));
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"boom"}', 500);
+        $curl->enqueue('{"ok":true}');
+        $service = $this->make_service($curl);
+
+        $service->sync();
+        $this->resetDebugging();
+        $this->assertSame(
+            get_string('siteconfig_lasterror', 'aiprovider_datacurso', 'httperror'),
+            $form::get_registration_notice('aiprovider_datacurso')
+        );
+        $this->assertNull($form::get_registration_notice('local_forum_ai'));
+        $this->assertNull($form::get_registration_status('aiprovider_datacurso'));
+
+        $service->sync();
+        $this->assertNull($form::get_registration_notice('aiprovider_datacurso'));
+        $this->assertSame(
+            get_string('siteconfig_lastsync', 'aiprovider_datacurso', userdate(
+                (int) get_config('aiprovider_datacurso', 'siteconfig_lastsync'),
+                get_string('strftimedatetime', 'langconfig')
+            )),
+            $form::get_registration_status('aiprovider_datacurso')
+        );
+        $this->assertNull($form::get_registration_status('local_forum_ai'));
     }
 
     /**

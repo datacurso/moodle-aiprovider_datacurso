@@ -78,5 +78,9 @@ $registrationnotice = plugin_settings_form::get_registration_notice($component);
 if ($registrationnotice !== null) {
     echo $OUTPUT->notification($registrationnotice, \core\output\notification::NOTIFY_WARNING);
 }
+$registrationstatus = plugin_settings_form::get_registration_status($component);
+if ($registrationstatus !== null) {
+    echo $OUTPUT->notification($registrationstatus, \core\output\notification::NOTIFY_INFO);
+}
 $form->display();
 echo $OUTPUT->footer();

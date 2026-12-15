@@ -57,6 +57,9 @@ class site_config_service {
     /** @var string Result: the token manager already has another key for this site (HTTP 409). */
     public const ERROR_CONFLICT = 'siteconfigconflict';
 
+    /** @var string Result: the token manager refused the license or the signature (HTTP 401). */
+    public const ERROR_UNAUTHORIZED = 'siteconfigunauthorized';
+
     /** @var string Result: the provider is disabled, so nothing is sent. */
     public const ERROR_DISABLED = 'providerdisabled';
 
@@ -103,7 +106,12 @@ class site_config_service {
         if ($code === null || $code === self::ERROR_NO_LICENSE || $code === self::ERROR_DISABLED) {
             return;
         }
-        $message = $code === self::ERROR_CONFLICT ? 'siteconfig_conflict' : 'siteconfig_syncfailed';
+        $message = 'siteconfig_syncfailed';
+        if ($code === self::ERROR_CONFLICT) {
+            $message = 'siteconfig_conflict';
+        } else if ($code === self::ERROR_UNAUTHORIZED) {
+            $message = 'siteconfig_unauthorized';
+        }
         \core\notification::warning(get_string($message, self::PLUGIN));
     }
 
@@ -129,14 +137,19 @@ class site_config_service {
     }
 
     /**
-     * The error code of a failure; an HTTP 409 has its own code, because only Datacurso support can solve it.
+     * The error code of a failure; an HTTP 409 and an HTTP 401 have their own codes, because the administrator has to
+     * act on them (support resets a conflict; a refused license or signature is not a passing failure).
      *
      * @param \Throwable $error What went wrong.
      * @return string
      */
     private static function code_of(\Throwable $error): string {
-        if ($error instanceof \moodle_exception && $error->errorcode === 'httperror' && (int) $error->a === 409) {
+        $ishttperror = $error instanceof \moodle_exception && $error->errorcode === 'httperror';
+        if ($ishttperror && (int) $error->a === 409) {
             return self::ERROR_CONFLICT;
+        }
+        if ($ishttperror && (int) $error->a === 401) {
+            return self::ERROR_UNAUTHORIZED;
         }
         return request_audit::error_code($error);
     }
