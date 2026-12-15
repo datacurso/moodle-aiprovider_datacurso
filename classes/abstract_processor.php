@@ -313,6 +313,12 @@ abstract class abstract_processor extends process_base {
             ];
         }
 
+        // A 503 that says the request limit was unavailable is a refusal before any work: the use comes back, and the
+        // user sees the generic HTTP error below. Any other 503 may come after the model ran and keeps the use.
+        if ($status === 503 && service_refusal::is_limit_unavailable((string) $body)) {
+            $this->give_back_refused_use();
+        }
+
         // Actionable 403 rejections (same handling as datacurso_api_base for the other plugins):
         // rate limit exceeded (with the retry time), credits exhausted and license not allowed.
         if ($status === 403 && isset($decoded->detail)) {

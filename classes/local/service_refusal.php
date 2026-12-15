@@ -34,6 +34,12 @@ final class service_refusal {
     /** @var string Reason: the user already has a request running. */
     public const REASON_IN_PROGRESS = 'request_in_progress';
 
+    /** @var string Reason of a 503 of the plugins service: the request limit could not decide. */
+    public const REASON_UNAVAILABLE = 'request_limit_unavailable';
+
+    /** @var string Reason of a 503 of the course service: the request limit could not decide. */
+    public const REASON_UNAVAILABLE_COURSE = 'Request limit unavailable';
+
     /** @var int Furthest ahead, in seconds, that a reset time of a service is believed. */
     public const MAX_RESET_AHEAD = DAYSECS;
 
@@ -80,6 +86,23 @@ final class service_refusal {
             return new request_limit_exceeded(time() + request_inflight::RETRY_AFTER);
         }
         return null;
+    }
+
+    /**
+     * Whether the body of a 503 is the refusal of a service whose request limit could not decide.
+     *
+     * The plugins service answers `{"detail": "request_limit_unavailable"}` and the course service
+     * `{"detail": "Request limit unavailable"}` when the token manager or its counter is down. Both refuse the
+     * request before any work starts. Any other 503 (an upstream that failed after the model ran, a gateway) is not
+     * this refusal: it carries another detail, or none, and the request may have run.
+     *
+     * @param string $body Body of the answer; it is not trusted and may not be JSON.
+     * @return bool
+     */
+    public static function is_limit_unavailable(string $body): bool {
+        $decoded = json_decode($body, true);
+        $detail = is_array($decoded) ? ($decoded['detail'] ?? null) : null;
+        return $detail === self::REASON_UNAVAILABLE || $detail === self::REASON_UNAVAILABLE_COURSE;
     }
 
     /**

@@ -166,6 +166,9 @@ final class service_refusal_refund_test extends \advanced_testcase {
             'credit limit (403)' => [403, '{"detail":"rate_limit_exceeded"}'],
             'server error' => [500, '{"detail":"boom"}'],
             'bad request' => [400, '{"detail":"bad"}'],
+            '503 of an upstream that may have run' => [503, '{"detail":"model overloaded"}'],
+            '503 without a body' => [503, '{}'],
+            '502 with the unavailable reason' => [502, '{"detail":"request_limit_unavailable"}'],
         ];
     }
 
@@ -199,6 +202,64 @@ final class service_refusal_refund_test extends \advanced_testcase {
             $client->request('POST', '/forum/chat/v2', []);
             $this->fail('The service refusal must reach the caller.');
         } catch (\aiprovider_datacurso\local\request_limit_exceeded) {
+            $this->assertSame(1, $this->stored_requests());
+        }
+    }
+
+    /**
+     * A 503 that says the request limit could not decide is a refusal before any work: the use is given back, once.
+     *
+     * @dataProvider limit_unavailable_provider
+     * @param string $body Body of the 503.
+     */
+    public function test_a_limit_unavailable_503_gives_back_the_counted_use(string $body): void {
+        $error = $this->send_answer(503, $body);
+        $this->resetDebugging();
+
+        $this->assertSame(0, $this->stored_requests());
+        $this->assertInstanceOf(\moodle_exception::class, $error);
+        $this->assertSame('httperror', $error->errorcode);
+        $this->assertSame('503', (string) $error->a);
+    }
+
+    /**
+     * The two bodies the services send when the request limit is unavailable (plugins service and course service).
+     *
+     * @return array
+     */
+    public static function limit_unavailable_provider(): array {
+        return [
+            'plugins service' => ['{"detail":"request_limit_unavailable"}'],
+            'course service' => ['{"detail":"Request limit unavailable"}'],
+        ];
+    }
+
+    /**
+     * Only the use of the refused request is given back when the limit is unavailable.
+     */
+    public function test_a_limit_unavailable_503_gives_back_one_use_only(): void {
+        $this->send_answer(200, '{"ok":true}');
+        $this->send_answer(503, '{"detail":"request_limit_unavailable"}');
+        $this->resetDebugging();
+
+        $this->assertSame(1, $this->stored_requests());
+    }
+
+    /**
+     * A follow-up of a flow already counted counted nothing, so a limit unavailable 503 gives nothing back.
+     */
+    public function test_a_followup_with_a_limit_unavailable_503_gives_nothing_back(): void {
+        $this->send_answer(200, '{"ok":true}');
+        $curl = new fake_curl();
+        $curl->enqueue('{"detail":"request_limit_unavailable"}', 503);
+        $client = new fake_transport_client($curl);
+        $client->mark_follow_up_of_counted_flow(true);
+
+        try {
+            $client->request('POST', '/forum/chat/v2', []);
+            $this->fail('The 503 must reach the caller.');
+        } catch (\moodle_exception) {
+            $this->resetDebugging();
             $this->assertSame(1, $this->stored_requests());
         }
     }

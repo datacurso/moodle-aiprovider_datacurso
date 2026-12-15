@@ -26,6 +26,7 @@ use aiprovider_datacurso\local\privacy_routes;
 use aiprovider_datacurso\local\request_in_progress;
 use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
+use aiprovider_datacurso\local\request_limit_unavailable;
 use aiprovider_datacurso\local\request_limiter;
 use aiprovider_datacurso\local\request_use;
 use aiprovider_datacurso\local\service_refusal;
@@ -439,11 +440,13 @@ class datacurso_api_base {
     }
 
     /**
-     * Give back the use the site counted when the service refused the request with a 429 for the request limit.
+     * Give back the use the site counted when the service refused the request before running it: a 429 for the
+     * request limit, or a 503 saying that the request limit was unavailable.
      *
-     * The service did not count that request (it refused it before running it), so keeping the use would leave the
-     * counter of the site ahead of the one of the service and block the retry of the user. Any other failure keeps
-     * the use, because the request did run; so does a refusal of the limit of this site, which counted nothing.
+     * The service did not count that request, so keeping the use would leave the counter of the site ahead of the one
+     * of the service and block the retry of the user. Any other failure keeps the use, because the request may have
+     * run (a 503 of an upstream after the model, a timeout after sending); so does a refusal of the limit of this
+     * site, which counted nothing.
      *
      * @param request_use $use What the limit counted for the request.
      * @param \Throwable $failure What the request threw.
@@ -451,7 +454,8 @@ class datacurso_api_base {
      * @return void
      */
     private function give_back_refused_use(request_use $use, \Throwable $failure, int $httpstatus): void {
-        if ($httpstatus === 429 && $failure instanceof request_limit_exceeded) {
+        $refused = $httpstatus === 429 && $failure instanceof request_limit_exceeded;
+        if ($refused || $failure instanceof request_limit_unavailable) {
             request_limiter::refund($use);
         }
     }
@@ -643,6 +647,11 @@ class datacurso_api_base {
         if ($httpcode == 426) {
             $upgrade = new upgrade_required_response($response);
             throw $upgrade->to_exception();
+        }
+
+        if ($httpcode == 503 && service_refusal::is_limit_unavailable($response)) {
+            debugging('The request limit of the service is unavailable', DEBUG_DEVELOPER);
+            throw new request_limit_unavailable();
         }
 
         if ($httpcode >= 400) {

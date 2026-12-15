@@ -200,4 +200,38 @@ final class process_site_and_refund_test extends \advanced_testcase {
         $this->assertSame(1, (int) $row->requests);
         $this->assertFalse($second->get_success());
     }
+
+    /**
+     * A 503 that says the request limit was unavailable gives back the use; a 503 of anything else keeps it.
+     *
+     * @dataProvider unavailable_answers_provider
+     * @param string $body Body of the 503.
+     * @param int $expected Uses that stay counted.
+     */
+    public function test_a_limit_unavailable_503_gives_back_the_counted_use(string $body, int $expected): void {
+        global $DB;
+        limit_settings::save_request_settings('aiprovider_datacurso', true, 3, 1, 'days');
+        $this->mock_http([new Response(503, [], $body)]);
+
+        $response = $this->run_action('text');
+        $this->resetDebugging();
+
+        $this->assertFalse($response->get_success());
+        $row = $DB->get_record(request_limiter::TABLE, ['userid' => $this->user->id, 'service' => 'aiprovider_datacurso']);
+        $this->assertSame($expected, (int) $row->requests);
+    }
+
+    /**
+     * Answers of a 503.
+     *
+     * @return array
+     */
+    public static function unavailable_answers_provider(): array {
+        return [
+            'limit unavailable' => ['{"detail":"request_limit_unavailable"}', 0],
+            'limit unavailable of the course service' => ['{"detail":"Request limit unavailable"}', 0],
+            'upstream down after the model' => ['{"detail":"model overloaded"}', 1],
+            'no body' => ['', 1],
+        ];
+    }
 }
