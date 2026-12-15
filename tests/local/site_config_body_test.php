@@ -38,8 +38,8 @@ final class site_config_body_test extends \advanced_testcase {
 
         $this->assertEqualsCanonicalizing([
             'local_socialcert', 'local_datacurso_ratings', 'report_lifestory', 'local_forum_ai', 'local_assign_ai',
-            'local_dttutor', 'provider_text', 'provider_image', 'local_coursegen_course', 'local_coursegen_activity',
-            'local_coursedynamicrules',
+            'local_dttutor', 'local_dttutor_messages', 'provider_text', 'provider_image', 'local_coursegen_course',
+            'local_coursegen_activity', 'local_coursedynamicrules',
         ], array_keys($body['request_limits']));
     }
 

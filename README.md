@@ -237,6 +237,7 @@ reached first blocks the request:
   | Forum AI (`local_forum_ai`) | 30 per day | each request (automatic answers and grading) |
   | Assignment AI (`local_assign_ai`) | 100 per hour | each request |
   | Tutor AI (`local_dttutor`) | 10 per day | only the start of a conversation |
+  | Tutor AI, messages (`local_dttutor_messages`) | 300 per day | each message; counted by the Datacurso service, Moodle only registers the limit |
   | Course Creator AI (`local_coursegen`) | 5 per day | only the start of a course |
   | Course Creator AI, activities (`local_coursegen_activity`) | 20 per hour | only the start of an activity |
   | Smart Rules AI (`local_coursedynamicrules`) | 200 per day | only the start of an activity, per user it is made for |
@@ -355,7 +356,7 @@ manager (`POST /site-config`) in a way it can verify:
 
 - **What is sent.** The site identifier and URL, the request limit of every counter (enabled, limit, window in seconds,
   one request at a time) under the counter names of the service (`local_socialcert`, `local_datacurso_ratings`,
-  `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `provider_text`, `provider_image`,
+  `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `local_dttutor_messages`, `provider_text`, `provider_image`,
   `local_coursegen_course`, `local_coursegen_activity`, `local_coursedynamicrules`) and the credit limit of the provider.
   No user data is sent.
 - **When.** After the settings of a plugin are saved, after the license key changes, and once a day by the scheduled task
