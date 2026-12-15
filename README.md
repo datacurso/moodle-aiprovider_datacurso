@@ -365,8 +365,8 @@ manager (`POST /site-config`) in a way it can verify:
 - **Signature.** The site creates a random signing secret of 32 bytes the first time (configuration
   `config_signing_secret`, never logged, exported or printed). The first registration of a license delivers it in the body
   as `signing_secret`; every request, that one included, carries `X-Config-Timestamp`, `X-Config-Nonce` and
-  `X-Config-Signature`, the HMAC-SHA256 in hexadecimal of `timestamp + "\n" + nonce + "\n" + exact body` keyed with the
-  secret. A new license receives the secret again.
+  `X-Config-Signature`, the HMAC-SHA256 in hexadecimal of `timestamp + "\n" + nonce + "\n" + "POST" + "\n" + "/site-config" + "\n" + exact body` keyed with the
+  64-character hexadecimal secret as UTF-8 text. A new license receives the secret again.
 - **Where.** The token manager URL is the one configured in "Token manager URL (development)" only when
   `$CFG->aiprovider_datacurso_allow_insecure_transport = true;` is in `config.php`, because it receives the license key and
   the signing secret; otherwise, or when it is empty, the services URL of the region of the license is used.

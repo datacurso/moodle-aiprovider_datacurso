@@ -27,21 +27,23 @@ namespace aiprovider_datacurso\local;
  */
 final class site_config_signer_test extends \basic_testcase {
     /** @var string Secret of the fixed vector. */
-    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    private const SECRET = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
 
     /** @var string Body of the fixed vector. */
-    private const BODY = '{"site_id":"abc","credit_limit":{"enable":false}}';
+    private const BODY = '{"site_id":"3f031e2f-a42d-4b37-9e80-5239629183f6","site_url":"https://moodle.example.com",'
+        . '"request_limits":{"local_socialcert":{"enable":true,"limit":5,"window_seconds":3600,"single":true}}}';
 
     /**
-     * The signature is the HMAC-SHA256 in hexadecimal of "timestamp, newline, nonce, newline, body".
+     * The signature is the HMAC-SHA256 in hexadecimal of "timestamp, nonce, POST, /site-config, body", each followed
+     * by a newline except the body.
      *
      * The expected value was computed outside PHP (Python hmac with the same bytes), so it does not
      * depend on this plugin's code.
      */
     public function test_signature_matches_the_fixed_vector(): void {
         $this->assertSame(
-            'e6deccd024911e65c8db7431f351a76f2de59f61540deab657f00d31ff6c138b',
-            site_config_signer::sign(self::SECRET, 1765700000, 'nonce-0001', self::BODY)
+            '38ab0780526423ba00c6f3148df1e9626eda18c4b762375e9516f34e75effdad',
+            site_config_signer::sign(self::SECRET, 1797300000, '0f1e2d3c4b5a69788796a5b4c3d2e1f0', self::BODY)
         );
     }
 

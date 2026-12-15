@@ -19,14 +19,21 @@ namespace aiprovider_datacurso\local;
 /**
  * Signs the site configuration sent to the token manager.
  *
- * The signature is the HMAC-SHA256, in lowercase hexadecimal, of the timestamp, the nonce and the exact body, joined
- * by a newline each, keyed with the signing secret of the site (see {@see site_config_secret}).
+ * The signature is the HMAC-SHA256, in lowercase hexadecimal, of the timestamp, the nonce, the method, the path and the
+ * exact body, joined by a newline each, so a signature is only valid for POST /site-config. The key is the UTF-8
+ * bytes of the signing secret of the site (see {@see site_config_secret}).
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class site_config_signer {
+    /** @var string Method bound to the signature. */
+    private const METHOD = 'POST';
+
+    /** @var string Path bound to the signature. */
+    private const PATH = '/site-config';
+
     /**
      * Signature of a request.
      *
@@ -37,7 +44,9 @@ final class site_config_signer {
      * @return string 64 lowercase hexadecimal characters.
      */
     public static function sign(string $secret, int $timestamp, string $nonce, string $body): string {
-        return hash_hmac('sha256', $timestamp . "\n" . $nonce . "\n" . $body, $secret);
+        $message = $timestamp . "\n" . $nonce . "\n" . self::METHOD . "\n" . self::PATH . "\n" . $body;
+
+        return hash_hmac('sha256', $message, $secret);
     }
 
     /**
