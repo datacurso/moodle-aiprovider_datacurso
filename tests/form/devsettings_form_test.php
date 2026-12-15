@@ -249,4 +249,16 @@ final class devsettings_form_test extends \advanced_testcase {
         devsettings_form::save((object) ['tokenmanagerurl' => '']);
         $this->assertFalse(get_config('aiprovider_datacurso', 'tokenmanagerurl'));
     }
+
+    /**
+     * The token manager URL says on the page that it is ignored without the development flag of config.php.
+     */
+    public function test_token_manager_url_says_it_needs_the_development_flag(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new devsettings_form())->render();
+
+        $this->assertStringContainsString(get_string('tokenmanagerurl_flagnote', 'aiprovider_datacurso'), $html);
+    }
 }

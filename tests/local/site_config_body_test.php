@@ -112,4 +112,21 @@ final class site_config_body_test extends \advanced_testcase {
         $this->assertArrayNotHasKey('userid', site_config_body::build());
         $this->assertArrayNotHasKey('signing_secret', site_config_body::build());
     }
+
+    /**
+     * A limit or window outside what the token manager accepts is clamped, so the rest still registers.
+     */
+    public function test_out_of_range_settings_are_clamped_to_the_server_range(): void {
+        $this->resetAfterTest();
+        limit_settings::save_request_settings('local_forum_ai', true, 50000000, 400, 'days');
+        limit_settings::save_request_settings('local_assign_ai', true, 7, 2, 'hours');
+
+        $body = site_config_body::build();
+
+        $this->assertSame(10000000, $body['request_limits']['local_forum_ai']['limit']);
+        $this->assertSame(366 * 86400, $body['request_limits']['local_forum_ai']['window_seconds']);
+        $this->assertSame(7, $body['request_limits']['local_assign_ai']['limit']);
+        $this->assertSame(7200, $body['request_limits']['local_assign_ai']['window_seconds']);
+        $this->assertDebuggingCalledCount(1);
+    }
 }

@@ -31,6 +31,12 @@ use aiprovider_datacurso\httpclient\datacurso_api_base;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class site_config_body {
+    /** @var int Highest limit the token manager accepts for a counter. */
+    public const MAX_LIMIT = 10000000;
+
+    /** @var int Longest window, in seconds, that the token manager accepts (366 days). */
+    public const MAX_WINDOW_SECONDS = 366 * DAYSECS;
+
     /**
      * Counter of Moodle => counter of the contract.
      *
@@ -87,10 +93,17 @@ final class site_config_body {
      */
     private static function request_limit(string $counterid): array {
         $settings = limit_settings::get_request_settings($counterid);
+        $limit = (int) $settings['limit'];
+        $window = limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']);
+        $clamped = [min(self::MAX_LIMIT, $limit), min(self::MAX_WINDOW_SECONDS, $window)];
+        if ($clamped !== [$limit, $window]) {
+            // One counter outside the range of the token manager would make it refuse the whole registration.
+            debugging("Request limit of {$counterid} is out of the range of the services and was clamped", DEBUG_DEVELOPER);
+        }
         return [
             'enable' => (bool) $settings['enable'],
-            'limit' => (int) $settings['limit'],
-            'window_seconds' => limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']),
+            'limit' => $clamped[0],
+            'window_seconds' => $clamped[1],
             'single' => limit_settings::is_single_request_enabled($counterid),
         ];
     }
@@ -105,7 +118,10 @@ final class site_config_body {
         return [
             'enable' => (bool) $settings['enable'],
             'limit' => (int) $settings['limit'],
-            'window_seconds' => limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit']),
+            'window_seconds' => min(
+                self::MAX_WINDOW_SECONDS,
+                limit_settings::window_seconds($settings['windowvalue'], $settings['windowunit'])
+            ),
         ];
     }
 }

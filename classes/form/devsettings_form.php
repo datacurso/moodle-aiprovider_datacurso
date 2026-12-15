@@ -117,6 +117,7 @@ class devsettings_form extends \moodleform {
             $mform->setType($name, PARAM_RAW_TRIMMED);
             $mform->addElement('static', $name . '_desc', '', get_string($name . '_desc', 'aiprovider_datacurso'));
             if ($eu === null) {
+                $mform->addElement('static', $name . '_flagnote', '', get_string($name . '_flagnote', 'aiprovider_datacurso'));
                 continue;
             }
             $mform->addElement(

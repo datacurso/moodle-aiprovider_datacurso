@@ -16,6 +16,11 @@
 
 namespace aiprovider_datacurso\local;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/racing_lock_factory.php');
+require_once(__DIR__ . '/../fixtures/unavailable_lock_factory.php');
+
 /**
  * Tests for the outbound privacy helper (user pseudonymisation and its reverse resolution).
  *
@@ -369,5 +374,54 @@ final class outbound_privacy_test extends \advanced_testcase {
         $this->assertNull(outbound_privacy::get_existing_pseudonym(42));
         $this->assertFalse(outbound_privacy::has_pseudonym_secret());
         $this->assertEmpty(get_config('aiprovider_datacurso', 'pseudonym_secret'));
+    }
+
+    /**
+     * The secret is read again once the lock is held: a secret another request created while this one waited wins.
+     */
+    public function test_pseudonym_secret_is_read_again_after_taking_the_lock(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        unset_config('pseudonym_secret', 'aiprovider_datacurso');
+        $CFG->lock_factory = '\aiprovider_datacurso\local\racing_lock_factory';
+        $other = str_repeat('cd', 32);
+        racing_lock_factory::$whilewaiting = static function () use ($other): void {
+            set_config('pseudonym_secret', $other, 'aiprovider_datacurso');
+        };
+
+        $this->assertSame($other, outbound_privacy::get_pseudonym_secret());
+        $this->assertSame($other, get_config('aiprovider_datacurso', 'pseudonym_secret'));
+    }
+
+    /**
+     * An existing secret needs no lock.
+     */
+    public function test_an_existing_pseudonym_secret_is_returned_without_a_lock(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $first = outbound_privacy::get_pseudonym_secret();
+        $CFG->lock_factory = '\aiprovider_datacurso\local\racing_lock_factory';
+        racing_lock_factory::$locked = [];
+
+        $this->assertSame($first, outbound_privacy::get_pseudonym_secret());
+        $this->assertSame([], racing_lock_factory::$locked);
+    }
+
+    /**
+     * Without the lock no secret is created: two secrets would orphan the pseudonyms already sent.
+     */
+    public function test_no_pseudonym_secret_is_created_when_the_lock_is_not_obtained(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        unset_config('pseudonym_secret', 'aiprovider_datacurso');
+        $CFG->lock_factory = '\aiprovider_datacurso\local\unavailable_lock_factory';
+
+        try {
+            outbound_privacy::get_pseudonym_secret();
+            $this->fail('The lock was not obtained, so there must be no secret.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+        }
+        $this->assertFalse(outbound_privacy::has_pseudonym_secret());
     }
 }

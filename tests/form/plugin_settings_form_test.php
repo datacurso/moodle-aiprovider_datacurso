@@ -586,4 +586,16 @@ final class plugin_settings_form_test extends \advanced_testcase {
         $this->assertArrayHasKey('creditlimit_limit', $errors);
         $this->assertArrayHasKey('creditlimit_windowgroup', $errors);
     }
+
+    /**
+     * Every request limit explains that the service keeps its own maximum, so a higher value applies only in Moodle.
+     */
+    public function test_request_limit_explains_that_the_service_keeps_its_maximum(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new plugin_settings_form(null, ['component' => 'local_socialcert']))->render();
+
+        $this->assertStringContainsString(get_string('pluginsettings_requestlimit_servicemax', 'aiprovider_datacurso'), $html);
+    }
 }

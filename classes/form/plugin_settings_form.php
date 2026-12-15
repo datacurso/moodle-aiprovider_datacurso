@@ -216,6 +216,7 @@ class plugin_settings_form extends \moodleform {
         if (in_array($counterid, request_limit_defaults::SERVICE_COUNTED, true)) {
             $description = get_string('pluginsettings_requestlimit_servicecounted', 'aiprovider_datacurso') . ' ' . $defaulttext;
         }
+        $description .= ' ' . get_string('pluginsettings_requestlimit_servicemax', 'aiprovider_datacurso');
         $mform->addElement('static', "{$prefix}_desc", '', $description);
 
         $mform->addElement('advcheckbox', "{$prefix}_enable", get_string('requestlimit_enable', 'aiprovider_datacurso'));
