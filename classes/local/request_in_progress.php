@@ -31,8 +31,9 @@ class request_in_progress extends request_limit_exceeded {
      * Constructor.
      *
      * @param int $resetat Moment (unix time) the user may try again.
+     * @param string|null $message Text to show instead of the usual one, for example the one of the service.
      */
-    public function __construct(int $resetat) {
-        parent::__construct($resetat, 'error_request_in_progress');
+    public function __construct(int $resetat, ?string $message = null) {
+        parent::__construct($resetat, 'error_request_in_progress', $message);
     }
 }

@@ -24,8 +24,6 @@ use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\request_signer;
 use aiprovider_datacurso\local\privacy_routes;
-use aiprovider_datacurso\local\request_limit_exceeded;
-use aiprovider_datacurso\local\request_limit_unavailable;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 
@@ -550,17 +548,20 @@ class datacurso_api_base {
             }
         }
 
+        if ($httpcode == 401) {
+            $refusal = service_refusal::from_unauthorized($response);
+            if ($refusal !== null) {
+                debugging('The signature of the request was not accepted', DEBUG_DEVELOPER);
+                throw $refusal;
+            }
+        }
+
         if ($httpcode == 403) {
             $decodedresponse = json_decode($response, true);
             $detail = $decodedresponse['detail'] ?? '';
-            if ($detail === 'rate_limit_exceeded') {
-                $rawresetat = $decodedresponse['reset_at'] ?? 0;
-                $resetat = service_refusal::bounded_reset_at($rawresetat);
+            if ($detail === service_refusal::REASON_CREDIT_LIMIT) {
                 debugging('Rate limit exceeded for this service', DEBUG_DEVELOPER);
-                if ($resetat > 0) {
-                    throw new request_limit_exceeded($resetat);
-                }
-                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', '');
+                throw service_refusal::from_credit_limit($response);
             }
             if ($detail === 'tokens_not_sufficient') {
                 debugging('Not enough tokens to make this request', DEBUG_DEVELOPER);
@@ -588,9 +589,12 @@ class datacurso_api_base {
             throw $upgrade->to_exception();
         }
 
-        if ($httpcode == 503 && service_refusal::is_limit_unavailable($response)) {
-            debugging('The request limit of the service is unavailable', DEBUG_DEVELOPER);
-            throw new request_limit_unavailable();
+        if ($httpcode == 503) {
+            $refusal = service_refusal::from_unavailable($response);
+            if ($refusal !== null) {
+                debugging('The request limit of the service is unavailable', DEBUG_DEVELOPER);
+                throw $refusal;
+            }
         }
 
         if ($httpcode >= 400) {

@@ -36,8 +36,9 @@ class request_limit_exceeded extends \moodle_exception {
      *
      * @param int $resetat Moment (unix time) the user may try again.
      * @param string $errorcode Error code, a string of this plugin that may take the moment to try again.
+     * @param string|null $message Text to show instead of the one of the error code, for example the one of the service.
      */
-    public function __construct(int $resetat, string $errorcode = 'error_ratelimit_exceeded') {
+    public function __construct(int $resetat, string $errorcode = 'error_ratelimit_exceeded', ?string $message = null) {
         $this->resetat = $resetat;
         parent::__construct(
             $errorcode,
@@ -45,5 +46,8 @@ class request_limit_exceeded extends \moodle_exception {
             '',
             userdate($resetat, get_string('strftimedatetime', 'langconfig'))
         );
+        if ($message !== null) {
+            $this->message = $message;
+        }
     }
 }

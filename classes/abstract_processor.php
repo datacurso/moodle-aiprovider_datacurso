@@ -256,29 +256,31 @@ abstract class abstract_processor extends process_base {
 
         $decoded = !empty($body) ? json_decode($body) : null;
 
-        // The service refuses with 429 when the user reached its request limit or has a request running: the same
-        // messages and error codes as the limit counted on this site (a 403 here, like those).
-        $refusal = $status === 429 ? service_refusal::from_too_many_requests((string) $body) : null;
+        // The service refuses before running anything when the user reached the request limit (429), already has a
+        // request running (429), when the limit could not decide (503) or when the signature of the request was not
+        // accepted (401). The text and the error code are the ones the plugin clients show for the same refusals; the
+        // 429 is reported as a 403, like the credit limit.
+        $refusal = match (true) {
+            $status === 429 => service_refusal::from_too_many_requests((string) $body),
+            $status === 503 => service_refusal::from_unavailable((string) $body),
+            $status === 401 => service_refusal::from_unauthorized((string) $body),
+            default => null,
+        };
         if ($refusal !== null) {
             $this->apierrorcode = $refusal->errorcode;
             return [
                 'success' => false,
-                'errorcode' => 403,
+                'errorcode' => $status === 429 ? 403 : $status,
                 'errormessage' => $refusal->getMessage(),
             ];
         }
 
         // Actionable 403 rejections (same handling as datacurso_api_base for the other plugins):
-        // rate limit exceeded (with the retry time), credits exhausted and license not allowed.
+        // credit limit exceeded (with the retry time), credits exhausted and license not allowed.
         if ($status === 403 && isset($decoded->detail)) {
             $actionable = null;
-            if ($decoded->detail === 'rate_limit_exceeded') {
-                $rawresetat = $decoded->reset_at ?? 0;
-                $resetat = \aiprovider_datacurso\local\service_refusal::bounded_reset_at($rawresetat);
-                $retryat = $resetat > 0
-                    ? userdate($resetat, get_string('strftimedatetime', 'langconfig'))
-                    : '';
-                $actionable = get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $retryat);
+            if ($decoded->detail === service_refusal::REASON_CREDIT_LIMIT) {
+                $actionable = service_refusal::from_credit_limit((string) $body)->getMessage();
                 $this->apierrorcode = 'error_ratelimit_exceeded';
             } else if ($decoded->detail === 'tokens_not_sufficient') {
                 $actionable = get_string('notenoughtokens', 'aiprovider_datacurso');

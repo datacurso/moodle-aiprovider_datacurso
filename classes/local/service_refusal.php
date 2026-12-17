@@ -66,6 +66,29 @@ final class service_refusal {
         return (int) $value;
     }
 
+    /** @var string Reason of a 403 of the credit limit. */
+    public const REASON_CREDIT_LIMIT = 'rate_limit_exceeded';
+
+    /** @var string Reason of a 401: the signature of the request was not accepted. */
+    public const REASON_SIGNATURE = 'request_signature_invalid';
+
+    /**
+     * The strings of this plugin that a service may name in `message.string_id`, and the string that shows each.
+     *
+     * Only these are used: an id that is not here shows the text of the service instead, so a service can never make
+     * the site print an arbitrary string of the plugin. The limit strings take the reset time, already formatted.
+     */
+    private const MESSAGE_STRINGS = [
+        'request_limit_exceeded' => ['error_ratelimit_exceeded', true],
+        'rate_limit_exceeded' => ['error_ratelimit_exceeded', true],
+        'request_in_progress' => ['error_request_in_progress', false],
+        'request_limit_unavailable' => ['request_limit_unavailable', false],
+        'request_signature_invalid' => ['request_signature_invalid', false],
+    ];
+
+    /** @var int Longest fallback text of a service that is shown. */
+    private const MAX_FALLBACK_LENGTH = 300;
+
     /**
      * Exception for the body of a 429 answer.
      *
@@ -80,15 +103,61 @@ final class service_refusal {
         $resetat = self::bounded_reset_at($rawresetat);
 
         if ($detail === self::REASON_IN_PROGRESS) {
-            return new request_in_progress(self::reset_or_default($resetat));
-        }
-        if ($detail === self::REASON_LIMIT && $resetat > 0) {
-            return new request_limit_exceeded($resetat);
+            $resetat = self::reset_or_default($resetat);
+            return new request_in_progress($resetat, self::get_message($body, $resetat));
         }
         if ($detail === self::REASON_LIMIT) {
-            return new request_limit_exceeded(time() + self::RETRY_AFTER);
+            $resetat = self::reset_or_default($resetat);
+            return new request_limit_exceeded($resetat, 'error_ratelimit_exceeded', self::get_message($body, $resetat));
         }
         return null;
+    }
+
+    /**
+     * Exception for the body of a 403 that says the credit limit of the user was exceeded.
+     *
+     * @param string $body Body of the answer; it is not trusted and may not be JSON.
+     * @return \moodle_exception|null request_limit_exceeded with the reset time, a plain exception without it, or null
+     *         when the body is not this refusal.
+     */
+    public static function from_credit_limit(string $body): ?\moodle_exception {
+        $decoded = json_decode($body, true);
+        if (!is_array($decoded) || ($decoded['detail'] ?? null) !== self::REASON_CREDIT_LIMIT) {
+            return null;
+        }
+        $resetat = self::bounded_reset_at($decoded['reset_at'] ?? 0);
+        $message = self::get_message($body, $resetat);
+        if ($resetat > 0) {
+            return new request_limit_exceeded($resetat, 'error_ratelimit_exceeded', $message);
+        }
+        return new service_refusal_error('error_ratelimit_exceeded', $message, '');
+    }
+
+    /**
+     * Exception for the body of a 401 that says the signature of the request was not accepted.
+     *
+     * @param string $body Body of the answer; it is not trusted and may not be JSON.
+     * @return \moodle_exception|null The refusal, or null for any other 401, which keeps the generic HTTP error.
+     */
+    public static function from_unauthorized(string $body): ?\moodle_exception {
+        $decoded = json_decode($body, true);
+        if (!is_array($decoded) || ($decoded['detail'] ?? null) !== self::REASON_SIGNATURE) {
+            return null;
+        }
+        return new service_refusal_error(self::REASON_SIGNATURE, self::get_message($body, 0));
+    }
+
+    /**
+     * Exception for the body of a 503 that says the request limit could not decide.
+     *
+     * @param string $body Body of the answer; it is not trusted and may not be JSON.
+     * @return request_limit_unavailable|null The refusal, or null for any other 503.
+     */
+    public static function from_unavailable(string $body): ?request_limit_unavailable {
+        if (!self::is_limit_unavailable($body)) {
+            return null;
+        }
+        return new request_limit_unavailable(self::get_message($body, 0));
     }
 
     /**
@@ -106,6 +175,51 @@ final class service_refusal {
         $decoded = json_decode($body, true);
         $detail = is_array($decoded) ? ($decoded['detail'] ?? null) : null;
         return $detail === self::REASON_UNAVAILABLE || $detail === self::REASON_UNAVAILABLE_COURSE;
+    }
+
+    /**
+     * The text a refusal shows, taken from the `message` of the answer of the service.
+     *
+     * The string of this plugin named by `message.string_id` is shown in the language of the user, with the reset time
+     * in the time zone of the user. When the plugin has no such string, the text of the service (`message.string`) is
+     * shown as plain text. The text of an answer is never trusted: no tag survives and its length is bounded.
+     *
+     * @param string $body Body of the answer; it is not trusted and may not be JSON.
+     * @param int $resetat Reset time to show in a limit string, 0 when there is none.
+     * @return string|null Text, null when the answer has no usable message, so the usual text applies.
+     */
+    public static function get_message(string $body, int $resetat): ?string {
+        $decoded = json_decode($body, true);
+        $message = is_array($decoded) ? ($decoded['message'] ?? null) : null;
+        if (!is_array($message)) {
+            return null;
+        }
+
+        $stringid = $message['string_id'] ?? null;
+        if (is_string($stringid) && isset(self::MESSAGE_STRINGS[$stringid])) {
+            [$key, $takesdate] = self::MESSAGE_STRINGS[$stringid];
+            if (get_string_manager()->string_exists($key, 'aiprovider_datacurso')) {
+                $a = $takesdate ? self::format_reset($resetat) : null;
+                return get_string($key, 'aiprovider_datacurso', $a);
+            }
+        }
+
+        $text = $message['string'] ?? null;
+        if (!is_string($text)) {
+            return null;
+        }
+        $text = trim(\core_text::substr(clean_param(strip_tags($text), PARAM_TEXT), 0, self::MAX_FALLBACK_LENGTH));
+        return $text === '' ? null : $text;
+    }
+
+    /**
+     * A reset time as the user reads it, in the time zone of the user.
+     *
+     * @param int $resetat Unix time, 0 when there is none.
+     * @return string
+     */
+    private static function format_reset(int $resetat): string {
+        return $resetat > 0 ? userdate($resetat, get_string('strftimedatetime', 'langconfig')) : '';
     }
 
     /**
