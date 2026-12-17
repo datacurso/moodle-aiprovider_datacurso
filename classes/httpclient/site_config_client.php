@@ -72,6 +72,11 @@ class site_config_client extends datacurso_api_base {
     }
 
     #[\Override]
+    protected function signs_requests(string $path): bool {
+        return false;
+    }
+
+    #[\Override]
     protected function get_body_headers(string $path, string $body): array {
         $timestamp = time();
         $nonce = site_config_signer::new_nonce();

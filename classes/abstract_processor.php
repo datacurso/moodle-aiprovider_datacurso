@@ -19,6 +19,7 @@ namespace aiprovider_datacurso;
 use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_signer;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
@@ -172,20 +173,34 @@ abstract class abstract_processor extends process_base {
     private function send_to_service(string $licensekey, mixed $userid, array $ratelimitheaders, request_audit $audit): array {
         $client = \core\di::get(http_client::class);
 
+        // The body is encoded here, once, so the token signs exactly the bytes that are sent.
+        $body = \GuzzleHttp\Utils::jsonEncode($this->build_request_body($userid));
+        $siteheaders = $this->get_site_headers();
+        $endpoint = $this->resolve_endpoint();
+
         try {
             // Verified HTTPS, no redirect (it would hand the license key to another host) and a total timeout.
             $response = $client->post(
-                $this->resolve_endpoint(),
+                $endpoint,
                 transport_policy::guzzle_options(transport_policy::AI_SERVICES_TIMEOUT) + [
                     RequestOptions::HEADERS => array_merge(
                         [
                             'Content-Type' => 'application/json',
                             'License-Key' => $licensekey,
                         ],
-                        $this->get_site_headers(),
-                        $ratelimitheaders
+                        $siteheaders,
+                        $ratelimitheaders,
+                        request_signer::headers(
+                            $licensekey,
+                            'aiprovider_datacurso',
+                            'POST',
+                            $endpoint->getPath() . ($endpoint->getQuery() !== '' ? '?' . $endpoint->getQuery() : ''),
+                            $body,
+                            (string) $userid,
+                            $ratelimitheaders
+                        )
                     ),
-                    RequestOptions::JSON => $this->build_request_body($userid),
+                    RequestOptions::BODY => $body,
                     RequestOptions::HTTP_ERRORS => false,
                 ]
             );

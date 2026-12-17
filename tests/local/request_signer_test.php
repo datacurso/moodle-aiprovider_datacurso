@@ -1,0 +1,172 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace aiprovider_datacurso\local;
+
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
+
+/**
+ * Every request is signed with a short lived token (claims of the request limit contract, section 2.1).
+ *
+ * @package    aiprovider_datacurso
+ * @category   test
+ * @copyright  2026 Datacurso
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \aiprovider_datacurso\local\request_signer
+ */
+final class request_signer_test extends \advanced_testcase {
+    /** @var string Signing secret of the site used by the tests. */
+    private const SECRET = 'a3f1c0de5b7a49e8b2d64f10c9e87a5d3b6c1f204e8d97ab5c3e1f0a2d4b6c8e';
+
+    /** @var string License key used by the tests. */
+    private const LICENSE = 'license-key-for-tests';
+
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        set_config(site_config_secret::SECRET, self::SECRET, 'aiprovider_datacurso');
+    }
+
+    /**
+     * Decode a token the way the verifier does: HS256 fixed, the key is the UTF-8 text of the secret.
+     *
+     * @param string $token Compact JWT.
+     * @return array Claims.
+     */
+    private function decode(string $token): array {
+        return (array) JWT::decode($token, new Key(self::SECRET, 'HS256'));
+    }
+
+    /**
+     * The token carries exactly the claims of the contract.
+     */
+    public function test_the_token_carries_the_claims_of_the_contract(): void {
+        $now = time();
+        $body = '{"userid":"abc","q":"héllo"}';
+        $ratelimit = [
+            'X-RateLimit-Enable' => '1',
+            'X-RateLimit-Limit' => '500',
+            'X-RateLimit-WindowSeconds' => '3600',
+            'X-RateLimit-MaxPerAction' => '20',
+        ];
+
+        $headers = request_signer::headers(
+            self::LICENSE,
+            'local_socialcert',
+            'post',
+            '/certificate/answer?x=1',
+            $body,
+            'abc',
+            $ratelimit,
+            $now
+        );
+        $claims = $this->decode($headers['X-Datacurso-Token']);
+
+        $this->assertSame(
+            ['iss', 'lh', 'sub', 'cmp', 'm', 'p', 'bh', 'rl', 'iat', 'exp', 'jti'],
+            array_keys($claims)
+        );
+        $this->assertSame(\aiprovider_datacurso\httpclient\datacurso_api_base::get_site_uuid(), $claims['iss']);
+        $this->assertSame(hash('sha256', self::LICENSE), $claims['lh']);
+        $this->assertSame('abc', $claims['sub']);
+        $this->assertSame('local_socialcert', $claims['cmp']);
+        $this->assertSame('POST', $claims['m']);
+        $this->assertSame('/certificate/answer?x=1', $claims['p']);
+        $this->assertSame(hash('sha256', $body), $claims['bh']);
+        $this->assertSame(hash('sha256', '1|500|3600|20'), $claims['rl']);
+        $this->assertSame($now, $claims['iat']);
+        $this->assertSame($now + 60, $claims['exp']);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $claims['jti']);
+        $this->assertSame($claims['jti'], $headers['X-Request-Id']);
+    }
+
+    /**
+     * The header of the token fixes HS256, and the token does not verify with another key.
+     */
+    public function test_the_algorithm_is_fixed_to_hs256(): void {
+        $headers = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/x', '', '', []);
+        [$encodedheader] = explode('.', $headers['X-Datacurso-Token']);
+        $header = json_decode(JWT::urlsafeB64Decode($encodedheader), true);
+
+        $this->assertSame(['typ' => 'JWT', 'alg' => 'HS256'], $header);
+        $this->expectException(\Firebase\JWT\SignatureInvalidException::class);
+        JWT::decode($headers['X-Datacurso-Token'], new Key(str_repeat('0', 64), 'HS256'));
+    }
+
+    /**
+     * Without limit headers, without a body and without a user the claims are the empty values of the contract.
+     */
+    public function test_empty_values(): void {
+        $headers = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/chat/history', '', '', []);
+        $claims = $this->decode($headers['X-Datacurso-Token']);
+
+        $this->assertSame('', $claims['rl']);
+        $this->assertSame('', $claims['sub']);
+        $this->assertSame(hash('sha256', ''), $claims['bh']);
+        $this->assertEqualsWithDelta(time(), $claims['iat'], 5, 'The current time is used by default.');
+    }
+
+    /**
+     * A limit header that is not sent counts as empty in the hash, in the order of the contract.
+     */
+    public function test_a_missing_limit_header_is_empty_in_the_hash(): void {
+        $headers = request_signer::headers(
+            self::LICENSE,
+            'aiprovider_datacurso',
+            'POST',
+            '/x',
+            '{}',
+            '',
+            ['X-RateLimit-Enable' => '1', 'X-RateLimit-Limit' => '7']
+        );
+
+        $this->assertSame(hash('sha256', '1|7||'), $this->decode($headers['X-Datacurso-Token'])['rl']);
+    }
+
+    /**
+     * Each request has its own identifier.
+     */
+    public function test_each_token_has_its_own_jti(): void {
+        $first = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/x', '', '', []);
+        $second = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/x', '', '', []);
+
+        $this->assertNotSame($first['X-Request-Id'], $second['X-Request-Id']);
+    }
+
+    /**
+     * A site without a secret sends no token, but still identifies the request.
+     */
+    public function test_a_site_without_a_secret_sends_only_the_request_id(): void {
+        unset_config(site_config_secret::SECRET, 'aiprovider_datacurso');
+
+        $headers = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/x', '', '', []);
+
+        $this->assertSame(['X-Request-Id'], array_keys($headers));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $headers['X-Request-Id']);
+    }
+
+    /**
+     * The secret never appears in what is sent.
+     */
+    public function test_the_secret_is_never_sent(): void {
+        $headers = request_signer::headers(self::LICENSE, 'aiprovider_datacurso', 'GET', '/x', '', '', []);
+
+        $this->assertStringNotContainsString(self::SECRET, implode('|', $headers));
+        $this->assertStringNotContainsString(self::SECRET, base64_decode(explode('.', $headers['X-Datacurso-Token'])[1]));
+    }
+}

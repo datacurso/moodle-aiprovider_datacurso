@@ -1,0 +1,256 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace aiprovider_datacurso\httpclient;
+
+use aiprovider_datacurso\local\limit_settings;
+use aiprovider_datacurso\local\site_config_secret;
+use core_ai\aiactions\generate_text;
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Uri;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\UriInterface;
+
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/fake_transport_client.php');
+
+/**
+ * Both outbound paths sign the exact request they send.
+ *
+ * @package    aiprovider_datacurso
+ * @category   test
+ * @copyright  2026 Datacurso
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \aiprovider_datacurso\httpclient\datacurso_api_base
+ * @covers     \aiprovider_datacurso\httpclient\site_config_client
+ * @covers     \aiprovider_datacurso\abstract_processor
+ */
+final class request_signing_test extends \advanced_testcase {
+    /** @var string Signing secret of the site used by the tests. */
+    private const SECRET = 'a3f1c0de5b7a49e8b2d64f10c9e87a5d3b6c1f204e8d97ab5c3e1f0a2d4b6c8e';
+
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        set_config('licensekey', 'test-key', 'aiprovider_datacurso');
+        set_config(site_config_secret::SECRET, self::SECRET, 'aiprovider_datacurso');
+        $this->setUser($this->getDataGenerator()->create_user());
+    }
+
+    /**
+     * Value of a header in the list of header lines given to cURL.
+     *
+     * @param array $lines Header lines ("Name: value").
+     * @param string $name Header name.
+     * @return string|null
+     */
+    private function header_of(array $lines, string $name): ?string {
+        foreach ($lines as $line) {
+            if (str_starts_with($line, $name . ': ')) {
+                return substr($line, strlen($name) + 2);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Verify a token like the token manager does.
+     *
+     * @param string $token Compact JWT.
+     * @return array Claims.
+     */
+    private function decode(string $token): array {
+        return (array) JWT::decode($token, new Key(self::SECRET, 'HS256'));
+    }
+
+    /**
+     * A POST of a plugin is signed over the exact JSON bytes that cURL sends.
+     */
+    public function test_a_plugin_post_is_signed_over_the_exact_body(): void {
+        set_config('ratelimit_local_socialcert_enable', 1, 'aiprovider_datacurso');
+        set_config('ratelimit_local_socialcert_limit', 250, 'aiprovider_datacurso');
+        set_config('ratelimit_local_socialcert_window', json_encode(['value' => 1, 'unit' => 'hours']), 'aiprovider_datacurso');
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_socialcert');
+
+        $client->request('POST', '/certificate/answer', ['question' => 'héllo / wörld']);
+
+        $call = $curl->calls[0];
+        $lines = $call['options']['CURLOPT_HTTPHEADER'];
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $sent = json_decode($call['params'], true);
+
+        $this->assertIsString($call['params']);
+        $this->assertSame(hash('sha256', $call['params']), $claims['bh']);
+        $this->assertSame('POST', $claims['m']);
+        $this->assertSame('/certificate/answer', $claims['p']);
+        $this->assertSame('local_socialcert', $claims['cmp']);
+        $this->assertSame($sent['site_id'], $claims['iss']);
+        $this->assertSame($sent['userid'], $claims['sub']);
+        $this->assertSame(hash('sha256', 'test-key'), $claims['lh']);
+        $this->assertSame(
+            hash('sha256', implode('|', [
+                $this->header_of($lines, 'X-RateLimit-Enable'),
+                $this->header_of($lines, 'X-RateLimit-Limit'),
+                $this->header_of($lines, 'X-RateLimit-WindowSeconds'),
+                $this->header_of($lines, 'X-RateLimit-MaxPerAction'),
+            ])),
+            $claims['rl']
+        );
+        $this->assertSame($claims['jti'], $this->header_of($lines, 'X-Request-Id'));
+    }
+
+    /**
+     * The path of the claim is the path of the URL really called, prefix and query included.
+     */
+    public function test_a_get_is_signed_with_its_query_and_the_prefix_of_the_base_url(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_coursegen', 'https://example.invalid/api/v1');
+
+        $client->request('GET', '/course/status', ['id' => 'a b', 'n' => 2]);
+
+        $lines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertSame('GET', $claims['m']);
+        $this->assertSame('/api/v1/course/status?id=a+b&n=2', $claims['p']);
+        $this->assertSame(hash('sha256', ''), $claims['bh']);
+    }
+
+    /**
+     * Privacy routes are signed too: the services check every request.
+     */
+    public function test_a_privacy_route_is_signed_without_limit_headers(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"deleted":true}');
+        $client = new fake_transport_client($curl, 'local_socialcert');
+
+        $client->request('POST', '/privacy/delete', ['userid' => 'abc']);
+
+        $lines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertSame('', $claims['rl']);
+        $this->assertSame(json_decode($curl->calls[0]['params'], true)['userid'], $claims['sub']);
+        $this->assertNotSame('', $claims['sub']);
+    }
+
+    /**
+     * A site that has no secret yet still identifies each request but sends no token.
+     */
+    public function test_a_site_without_a_secret_sends_no_token(): void {
+        unset_config(site_config_secret::SECRET, 'aiprovider_datacurso');
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_socialcert');
+
+        $client->request('POST', '/certificate/answer', []);
+
+        $lines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $this->assertNull($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $this->header_of($lines, 'X-Request-Id'));
+    }
+
+    /**
+     * The registration of the site is signed by its own HMAC, not by the token.
+     */
+    public function test_the_site_registration_carries_no_token(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new class ('https://example.invalid', 'test-key', self::SECRET, $curl) extends site_config_client {
+            /** @var fake_curl Transport double. */
+            private fake_curl $fakecurl;
+
+            /**
+             * Constructor.
+             *
+             * @param string $baseurl Base URL.
+             * @param string $licensekey License key.
+             * @param string $secret Signing secret.
+             * @param fake_curl $fakecurl Transport double.
+             */
+            public function __construct(string $baseurl, string $licensekey, string $secret, fake_curl $fakecurl) {
+                parent::__construct($baseurl, $licensekey, $secret);
+                $this->fakecurl = $fakecurl;
+            }
+
+            #[\Override]
+            protected function create_curl(): \curl {
+                return $this->fakecurl;
+            }
+        };
+
+        $client->register(['limits' => []]);
+
+        $lines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $this->assertNull($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertNotNull($this->header_of($lines, 'X-Config-Signature'));
+    }
+
+    /**
+     * The core AI processors sign the exact bytes they send, and the credit limit headers they send.
+     */
+    public function test_a_processor_request_is_signed_over_the_exact_body(): void {
+        global $USER;
+        limit_settings::save_credit_settings('aiprovider_datacurso', true, 300, 1, 'hours', []);
+        $captured = null;
+        $stack = HandlerStack::create(new MockHandler([new Response(200, [], '{"choices":[{"message":{"content":"ok"}}]}')]));
+        $stack->push(Middleware::tap(function (RequestInterface $request) use (&$captured): void {
+            $captured = $request;
+        }));
+        \core\di::set(\core\http_client::class, new \core\http_client(['handler' => $stack]));
+        $action = new generate_text(\context_system::instance()->id, (int) $USER->id, 'héllo');
+        $processor = new class (new \aiprovider_datacurso\provider(), $action) extends \aiprovider_datacurso\process_generate_text {
+            #[\Override]
+            protected function get_endpoint(): UriInterface {
+                return new Uri('https://example.invalid/provider/chat/completions');
+            }
+        };
+
+        $processor->process();
+        $this->resetDebugging();
+
+        $this->assertNotNull($captured);
+        $body = (string) $captured->getBody();
+        $claims = $this->decode($captured->getHeaderLine('X-Datacurso-Token'));
+        $sent = json_decode($body, true);
+        $this->assertSame(hash('sha256', $body), $claims['bh']);
+        $this->assertSame('POST', $claims['m']);
+        $this->assertSame('/provider/chat/completions', $claims['p']);
+        $this->assertSame('aiprovider_datacurso', $claims['cmp']);
+        $this->assertSame($captured->getHeaderLine('X-Site-Id'), $claims['iss']);
+        $this->assertSame($sent['userid'], $claims['sub']);
+        $this->assertSame(
+            hash('sha256', implode('|', [
+                $captured->getHeaderLine('X-RateLimit-Enable'),
+                $captured->getHeaderLine('X-RateLimit-Limit'),
+                $captured->getHeaderLine('X-RateLimit-WindowSeconds'),
+                $captured->getHeaderLine('X-RateLimit-MaxPerAction'),
+            ])),
+            $claims['rl']
+        );
+        $this->assertNotSame('', $claims['rl']);
+        $this->assertSame($claims['jti'], $captured->getHeaderLine('X-Request-Id'));
+    }
+}

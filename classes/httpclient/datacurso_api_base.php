@@ -22,6 +22,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\request_signer;
 use aiprovider_datacurso\local\privacy_routes;
 use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limit_unavailable;
@@ -436,9 +437,12 @@ class datacurso_api_base {
             $path,
             is_array($payload) ? $payload : []
         );
+        $ratelimit = [];
         if (!self::is_privacy_path($path)) {
-            $ratelimiter = new ratelimiter();
-            $baseheaders = array_merge($baseheaders, $ratelimiter->get_rate_limit_headers($serviceid, $actionkey));
+            $ratelimit = (new ratelimiter())->get_rate_limit_header_map($serviceid, $actionkey);
+            foreach ($ratelimit as $name => $value) {
+                $baseheaders[] = $name . ': ' . $value;
+            }
         }
 
         $headers = array_merge($baseheaders, $headers);
@@ -471,25 +475,49 @@ class datacurso_api_base {
         if (!$this->adds_identity_fields($path)) {
             $defaultpayload = [];
         }
+        // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a
+        // POST; the query is the one cURL appends to a GET; a multipart or form body (PUT, UPLOAD) is not known byte
+        // for byte before cURL builds it, so it is signed as empty, as is a DELETE, which sends no body.
         switch (strtoupper($method)) {
             case 'GET':
+                $query = empty($payload) ? '' : ((str_contains($url, '?') ? '&' : '?') . http_build_query($payload, '', '&'));
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('GET', $url . $query, '', $payload, $ratelimit)
+                );
                 $response = $curl->get($url, $payload, $options);
                 break;
             case 'POST':
                 $payload = array_merge($payload, $defaultpayload);
                 $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
-                $options['CURLOPT_HTTPHEADER'] = array_merge($options['CURLOPT_HTTPHEADER'], $this->get_body_headers($path, $json));
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_body_headers($path, $json),
+                    $this->get_signature_headers('POST', $url, $json, $payload, $ratelimit)
+                );
                 $response = $curl->post($url, $json, $options);
                 break;
             case 'PUT':
                 $payload = array_merge($payload, $defaultpayload);
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('PUT', $url, '', $payload, $ratelimit)
+                );
                 $response = $curl->put($url, $payload, $options);
                 break;
             case 'DELETE':
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('DELETE', $url, '', $payload, $ratelimit)
+                );
                 $response = $curl->delete($url, $payload, $options);
                 break;
             case 'UPLOAD':
                 $payload = array_merge($payload, $defaultpayload);
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('UPLOAD', $url, '', $payload, $ratelimit)
+                );
                 $response = $curl->post($url, $payload, $options);
                 break;
             default:
@@ -597,6 +625,50 @@ class datacurso_api_base {
      */
     protected function adds_identity_fields(string $path): bool {
         return true;
+    }
+
+    /**
+     * Whether the requests to a path carry the signature of the site (`X-Datacurso-Token`).
+     *
+     * True for every route. The registration of the site configuration is signed with its own HMAC and turns it off.
+     *
+     * @param string $path Path of the URL called, with the prefix of the base URL when it has one.
+     * @return bool
+     */
+    protected function signs_requests(string $path): bool {
+        return true;
+    }
+
+    /**
+     * Header lines that identify and sign a request (see {@see request_signer}).
+     *
+     * @param string $method HTTP method, UPLOAD for a multipart upload (sent as POST).
+     * @param string $url Absolute URL that is called, with the query string cURL appends.
+     * @param string $body Exact bytes of the body that is sent, empty when none is known.
+     * @param mixed $payload Data of the request, read only for the user it names.
+     * @param array<string, string> $ratelimit Credit limit headers sent with the request, name => value.
+     * @return string[] Header lines.
+     */
+    private function get_signature_headers(string $method, string $url, string $body, $payload, array $ratelimit): array {
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        $query = parse_url($url, PHP_URL_QUERY);
+        $headers = request_signer::headers(
+            (string) $this->licensekey,
+            $this->pluginidentity->get_component() ?? 'aiprovider_datacurso',
+            $method === 'UPLOAD' ? 'POST' : $method,
+            $path . ($query ? '?' . $query : ''),
+            $body,
+            is_array($payload) ? (string) ($payload['userid'] ?? '') : '',
+            $ratelimit
+        );
+        if (!$this->signs_requests($path)) {
+            unset($headers[request_signer::HEADER_TOKEN]);
+        }
+        $lines = [];
+        foreach ($headers as $name => $value) {
+            $lines[] = $name . ': ' . $value;
+        }
+        return $lines;
     }
 
     /**
