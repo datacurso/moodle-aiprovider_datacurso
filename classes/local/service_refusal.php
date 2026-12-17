@@ -40,6 +40,9 @@ final class service_refusal {
     /** @var string Reason of a 503 of the course service: the request limit could not decide. */
     public const REASON_UNAVAILABLE_COURSE = 'Request limit unavailable';
 
+    /** @var int Seconds to wait before trying again when the service gives no reset time. */
+    public const RETRY_AFTER = 5;
+
     /** @var int Furthest ahead, in seconds, that a reset time of a service is believed. */
     public const MAX_RESET_AHEAD = DAYSECS;
 
@@ -83,7 +86,7 @@ final class service_refusal {
             return new request_limit_exceeded($resetat);
         }
         if ($detail === self::REASON_LIMIT) {
-            return new request_limit_exceeded(time() + request_inflight::RETRY_AFTER);
+            return new request_limit_exceeded(time() + self::RETRY_AFTER);
         }
         return null;
     }
@@ -115,6 +118,6 @@ final class service_refusal {
         if ($resetat > 0) {
             return $resetat;
         }
-        return time() + request_inflight::RETRY_AFTER;
+        return time() + self::RETRY_AFTER;
     }
 }

@@ -31,8 +31,6 @@ require_once(__DIR__ . '/../fixtures/fake_transport_client.php');
  * @copyright  2026 Datacurso
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \aiprovider_datacurso\local\privacy_routes
- * @covers     \aiprovider_datacurso\local\request_limiter
- * @covers     \aiprovider_datacurso\local\request_inflight
  * @covers     \aiprovider_datacurso\httpclient\datacurso_api_base
  */
 final class privacy_routes_test extends \advanced_testcase {
@@ -85,15 +83,6 @@ final class privacy_routes_test extends \advanced_testcase {
     }
 
     /**
-     * The limiter never counts a privacy route, not even the chat purge of a counted service.
-     */
-    public function test_limiter_never_counts_a_privacy_route(): void {
-        $this->assertNull(request_limiter::resolve_counter('/chat/sessions/purge', 'local_dttutor'));
-        $this->assertNull(request_limiter::resolve_counter('/forum/privacy/delete'));
-        $this->assertSame('local_dttutor', request_limiter::resolve_counter('/chat/start/v2'));
-    }
-
-    /**
      * A path with dot segments is refused before anything is sent: it could reach another route than the one it names.
      */
     public function test_dot_segments_are_refused_before_sending(): void {
@@ -113,15 +102,6 @@ final class privacy_routes_test extends \advanced_testcase {
             }
         }
         $this->assertSame([], $curl->calls);
-    }
-
-    /**
-     * A privacy route takes no turn, whichever counter would claim it.
-     */
-    public function test_inflight_takes_no_turn_on_a_privacy_route(): void {
-        $this->resetAfterTest();
-        $this->assertNull(request_inflight::enter('/chat/sessions/purge', 5, 'local_dttutor'));
-        $this->assertNull(request_inflight::enter('/privacy/erase', 5));
     }
 
     /**

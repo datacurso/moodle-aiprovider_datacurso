@@ -24,9 +24,10 @@ use aiprovider_datacurso\provider;
  * Two independent limits exist per service (the id of a suite plugin, or `aiprovider_datacurso` itself):
  *  - The credit limit (`ratelimit_{service}_enable|limit|window|creditperaction`) is sent to the Datacurso
  *    service, which counts the credits consumed once the AI answers.
- *  - The request limit (`ratelimit_{service}_requests_enable|limit|window`) never leaves Moodle: it is counted
- *    by {@see request_limiter} before each request is sent. It is ON by default with the values of
- *    {@see request_limit_defaults} until the administrator stores a choice.
+ *  - The request limit (`ratelimit_{service}_requests_enable|limit|window|single`) is registered, signed, with the
+ *    token manager (see {@see site_config_body}), and the services count it in one single counter. Moodle does not
+ *    count requests. It is ON by default with the values of {@see request_limit_defaults} until the administrator
+ *    stores a choice.
  *
  * The windows are JSON `{"value": int, "unit": "minutes|hours|days"}`. The config names and encodings of the
  * credit limit are the ones the former Configuration tab wrote, so existing sites keep their values.
@@ -172,7 +173,7 @@ class limit_settings {
     }
 
     /**
-     * Whether a user may have only one request of a counter in flight (see request_inflight).
+     * Whether a user may have only one request of a counter in flight; the services enforce it (see {@see site_config_body}).
      *
      * On by default for every counter that has a default limit; a stored choice of the administrator always wins.
      *

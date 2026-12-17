@@ -47,30 +47,6 @@ final class tutor_messages_counter_test extends \advanced_testcase {
     }
 
     /**
-     * Moodle never counts a message itself: no path resolves to the counter, the service counts them.
-     *
-     * @dataProvider tutor_paths_provider
-     * @param string $path Path of the tutor.
-     * @param string|null $expected Counter the path is counted in.
-     */
-    public function test_no_path_counts_in_moodle_for_the_messages_counter(string $path, ?string $expected): void {
-        $this->assertSame($expected, request_limiter::resolve_counter($path, 'local_dttutor'));
-    }
-
-    /**
-     * Paths of the tutor.
-     *
-     * @return array
-     */
-    public static function tutor_paths_provider(): array {
-        return [
-            'start of a conversation' => ['/chat/start/v2', 'local_dttutor'],
-            'a message' => ['/chat/v2', null],
-            'a stream' => ['/chat/v2/stream', null],
-        ];
-    }
-
-    /**
      * The registration carries the messages counter, with the default and with the saved values.
      */
     public function test_the_registration_body_carries_the_counter(): void {

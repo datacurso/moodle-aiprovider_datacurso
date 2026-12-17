@@ -28,8 +28,8 @@ namespace aiprovider_datacurso\local;
  * (for example `local_socialcert`); the few services with flows of very different cost have one extra counter whose
  * id is the component plus a suffix, and its settings are stored under that id.
  *
- * What a counter counts is decided by {@see request_limiter::resolve_counter()}: one request for most services, but
- * only the start of the flow for Course Creator AI, Smart Rules AI and Tutor AI.
+ * What a counter counts is decided by the services: one request for most of them, but only the start of the flow for
+ * Course Creator AI, Smart Rules AI and Tutor AI.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -46,7 +46,7 @@ class request_limit_defaults {
     public const COUNTER_COURSEGEN_ACTIVITY = 'local_coursegen_activity';
 
     /**
-     * Counters that count the start of a flow or a whole question, not every request (see request_limiter).
+     * Counters that count the start of a flow or a whole question, not every request (the services count them).
      *
      * @var string[]
      */

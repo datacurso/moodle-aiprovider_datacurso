@@ -17,8 +17,6 @@
 namespace aiprovider_datacurso;
 
 use aiprovider_datacurso\httpclient\datacurso_api_base;
-use aiprovider_datacurso\local\limit_settings;
-use aiprovider_datacurso\local\request_limiter;
 use core_ai\aiactions\generate_image;
 use core_ai\aiactions\generate_text;
 use core_ai\aiactions\summarise_text;
@@ -31,7 +29,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\UriInterface;
 
 /**
- * The Moodle core AI processors identify the site to the service, and give back a use a 429 refused.
+ * The Moodle core AI processors identify the site to the service.
  *
  * @package    aiprovider_datacurso
  * @category   test
@@ -39,7 +37,7 @@ use Psr\Http\Message\UriInterface;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \aiprovider_datacurso\abstract_processor
  */
-final class process_site_and_refund_test extends \advanced_testcase {
+final class process_site_headers_test extends \advanced_testcase {
     /** @var RequestInterface|null Last request that left the processor. */
     private ?RequestInterface $captured = null;
 
@@ -143,95 +141,6 @@ final class process_site_and_refund_test extends \advanced_testcase {
             'generate text' => ['text'],
             'generate image' => ['image'],
             'summarise text' => ['summary'],
-        ];
-    }
-
-    /**
-     * A 429 of the service gives back the use that Moodle counted before sending.
-     *
-     * @dataProvider refusals_provider
-     * @param string $name Which action.
-     * @param string $detail Reason of the 429.
-     */
-    public function test_a_429_refusal_gives_back_the_counted_use(string $name, string $detail): void {
-        global $DB;
-        $counter = 'aiprovider_datacurso';
-        if ($name === 'image') {
-            $counter = \aiprovider_datacurso\local\request_limit_defaults::COUNTER_PROVIDER_IMAGE;
-        }
-        limit_settings::save_request_settings($counter, true, 3, 1, 'days');
-        $this->mock_http([new Response(429, [], json_encode(['detail' => $detail, 'reset_at' => time() + 60]))]);
-
-        $response = $this->run_action($name);
-
-        $this->assertFalse($response->get_success());
-        $row = $DB->get_record(request_limiter::TABLE, ['userid' => $this->user->id, 'service' => $counter]);
-        $this->assertSame(0, (int) $row->requests);
-    }
-
-    /**
-     * Each action with each reason.
-     *
-     * @return array
-     */
-    public static function refusals_provider(): array {
-        return [
-            'text in progress' => ['text', 'request_in_progress'],
-            'text limit' => ['text', 'request_limit_exceeded'],
-            'image limit' => ['image', 'request_limit_exceeded'],
-            'summary in progress' => ['summary', 'request_in_progress'],
-        ];
-    }
-
-    /**
-     * Any other answer keeps the use; a refusal of the limit of Moodle itself is not given back either.
-     */
-    public function test_other_answers_and_the_site_refusal_keep_the_counted_use(): void {
-        global $DB;
-        limit_settings::save_request_settings('aiprovider_datacurso', true, 1, 1, 'days');
-        $this->mock_http([new Response(500, [], '{"detail":"boom"}')]);
-        $this->run_action('text');
-        $this->resetDebugging();
-
-        $this->mock_http([new Response(429, [], '{"detail":"request_limit_exceeded"}')]);
-        $second = $this->run_action('text');
-
-        $row = $DB->get_record(request_limiter::TABLE, ['userid' => $this->user->id, 'service' => 'aiprovider_datacurso']);
-        $this->assertSame(1, (int) $row->requests);
-        $this->assertFalse($second->get_success());
-    }
-
-    /**
-     * A 503 that says the request limit was unavailable gives back the use; a 503 of anything else keeps it.
-     *
-     * @dataProvider unavailable_answers_provider
-     * @param string $body Body of the 503.
-     * @param int $expected Uses that stay counted.
-     */
-    public function test_a_limit_unavailable_503_gives_back_the_counted_use(string $body, int $expected): void {
-        global $DB;
-        limit_settings::save_request_settings('aiprovider_datacurso', true, 3, 1, 'days');
-        $this->mock_http([new Response(503, [], $body)]);
-
-        $response = $this->run_action('text');
-        $this->resetDebugging();
-
-        $this->assertFalse($response->get_success());
-        $row = $DB->get_record(request_limiter::TABLE, ['userid' => $this->user->id, 'service' => 'aiprovider_datacurso']);
-        $this->assertSame($expected, (int) $row->requests);
-    }
-
-    /**
-     * Answers of a 503.
-     *
-     * @return array
-     */
-    public static function unavailable_answers_provider(): array {
-        return [
-            'limit unavailable' => ['{"detail":"request_limit_unavailable"}', 0],
-            'limit unavailable of the course service' => ['{"detail":"Request limit unavailable"}', 0],
-            'upstream down after the model' => ['{"detail":"model overloaded"}', 1],
-            'no body' => ['', 1],
         ];
     }
 }

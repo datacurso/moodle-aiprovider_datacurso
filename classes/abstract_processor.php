@@ -19,10 +19,6 @@ namespace aiprovider_datacurso;
 use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
-use aiprovider_datacurso\local\request_in_progress;
-use aiprovider_datacurso\local\request_inflight;
-use aiprovider_datacurso\local\request_limiter;
-use aiprovider_datacurso\local\request_use;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
@@ -50,9 +46,6 @@ abstract class abstract_processor extends process_base {
 
     /** @var string Error code of the last error answer, recorded in the audit log. */
     private string $apierrorcode = 'httperror';
-
-    /** @var request_use|null What the request limit counted for the request being sent, see handle_api_error(). */
-    private ?request_use $requestuse = null;
 
     /**
      * Returns the endpoint of the specific AI service.
@@ -162,63 +155,22 @@ abstract class abstract_processor extends process_base {
             ];
         }
 
-        // A user has one counted request in flight: a second one sent meanwhile is refused before the request limit
-        // is counted, so it spends nothing and nothing leaves Moodle.
-        $limiteduserid = (int) ($this->action->get_configuration('userid') ?? $USER->id);
-        try {
-            $turn = request_inflight::enter($path, $limiteduserid);
-        } catch (request_in_progress $e) {
-            $audit->refused($e);
-            $this->apierrorcode = $e->errorcode;
-            return [
-                'success' => false,
-                'errorcode' => 403,
-                'errormessage' => $e->getMessage(),
-            ];
-        }
-
-        try {
-            return $this->send_counted_request($path, $limiteduserid, $userid, $licensekey, $ratelimitheaders, $audit);
-        } finally {
-            $turn?->release();
-        }
+        return $this->send_to_service($licensekey, $userid, $ratelimitheaders, $audit);
     }
 
     /**
-     * Count the request against the request limit and, when it is allowed, send it to the AI service.
+     * Send the request to the AI service.
      *
-     * @param string $path Path of the endpoint.
-     * @param int $limiteduserid Moodle user the request limit counts.
-     * @param mixed $userid Pseudonym of the user sent to the service.
+     * The request limit is not counted here: the services hold the only counter.
+     *
      * @param string $licensekey License key.
+     * @param mixed $userid Pseudonym of the user sent to the service.
      * @param array $ratelimitheaders Credit limit headers for the service.
      * @param request_audit $audit Audit record of the request.
      * @return array Processed response data, either success or error.
      */
-    private function send_counted_request(
-        string $path,
-        int $limiteduserid,
-        mixed $userid,
-        string $licensekey,
-        array $ratelimitheaders,
-        request_audit $audit
-    ): array {
+    private function send_to_service(string $licensekey, mixed $userid, array $ratelimitheaders, request_audit $audit): array {
         $client = \core\di::get(http_client::class);
-
-        // The per-user request limit is counted here, before anything is sent: a refusal reaches the caller as the
-        // same rate limit error the service gives, and nothing leaves Moodle.
-        $this->requestuse = request_limiter::reserve_for_path($path, $limiteduserid);
-        $resetat = $this->requestuse->resetat;
-        if ($resetat > 0) {
-            $message = request_limiter::get_refusal_message($resetat);
-            $audit->refused(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso'));
-            $this->apierrorcode = 'error_ratelimit_exceeded';
-            return [
-                'success' => false,
-                'errorcode' => 403,
-                'errormessage' => $message,
-            ];
-        }
 
         try {
             // Verified HTTPS, no redirect (it would hand the license key to another host) and a total timeout.
@@ -278,17 +230,6 @@ abstract class abstract_processor extends process_base {
     }
 
     /**
-     * Give back the use the site counted for the request being sent, when the service refused it.
-     *
-     * @return void
-     */
-    private function give_back_refused_use(): void {
-        if ($this->requestuse !== null) {
-            request_limiter::refund($this->requestuse);
-        }
-    }
-
-    /**
      * Handles error responses returned by the AI service.
      *
      * @param ResponseInterface $response HTTP response from the service.
@@ -304,19 +245,12 @@ abstract class abstract_processor extends process_base {
         // messages and error codes as the limit counted on this site (a 403 here, like those).
         $refusal = $status === 429 ? service_refusal::from_too_many_requests((string) $body) : null;
         if ($refusal !== null) {
-            $this->give_back_refused_use();
             $this->apierrorcode = $refusal->errorcode;
             return [
                 'success' => false,
                 'errorcode' => 403,
                 'errormessage' => $refusal->getMessage(),
             ];
-        }
-
-        // A 503 that says the request limit was unavailable is a refusal before any work: the use comes back, and the
-        // user sees the generic HTTP error below. Any other 503 may come after the model ran and keeps the use.
-        if ($status === 503 && service_refusal::is_limit_unavailable((string) $body)) {
-            $this->give_back_refused_use();
         }
 
         // Actionable 403 rejections (same handling as datacurso_api_base for the other plugins):

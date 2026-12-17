@@ -23,12 +23,8 @@ use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\privacy_routes;
-use aiprovider_datacurso\local\request_in_progress;
-use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
 use aiprovider_datacurso\local\request_limit_unavailable;
-use aiprovider_datacurso\local\request_limiter;
-use aiprovider_datacurso\local\request_use;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 
@@ -67,9 +63,6 @@ class datacurso_api_base {
 
     /** @var int|null User the requests are made for, when the consumer plugin names one. */
     protected $auditrelateduserid = null;
-
-    /** @var bool Whether the requests of this client continue a flow that was already counted by the request limit. */
-    private bool $followupofcountedflow = false;
 
     /**
      * Constructor.
@@ -151,23 +144,6 @@ class datacurso_api_base {
     public function set_audit_context(\context $context, ?int $relateduserid = null): static {
         $this->auditcontext = $context;
         $this->auditrelateduserid = $relateduserid;
-        return $this;
-    }
-
-    /**
-     * Say, from the server side, that the next requests of this client continue a flow the request limit already counted.
-     *
-     * A flow that needs several requests (for example the rounds an assistant makes to answer one question) must cost
-     * one request of the limit, not one for each round. The plugin counts the first round normally and marks the
-     * following ones with this method. The mark is only honoured while the user has a counted request in the current
-     * window, so it can never open a flow for free. It must come from the plugin's own state (its loop, the role of
-     * the last message) and never from a parameter the browser sends, because it lifts the limit for that request.
-     *
-     * @param bool $followup True to mark the following requests, false to count them again.
-     * @return static
-     */
-    public function mark_follow_up_of_counted_flow(bool $followup = true): static {
-        $this->followupofcountedflow = $followup;
         return $this;
     }
 
@@ -371,7 +347,7 @@ class datacurso_api_base {
      * Send a request with every local check, header and identity field, and log it once with its outcome.
      *
      * Shared by the JSON calls (send_request) and the raw calls (request_raw), so both are built,
-     * refused, rate limited and audited the same way; only the handling of a successful body differs.
+     * refused, signed and audited the same way; only the handling of a successful body differs.
      *
      * @param string $method HTTP method (GET, POST, PUT, DELETE, UPLOAD).
      * @param string $path Relative endpoint.
@@ -396,84 +372,19 @@ class datacurso_api_base {
             throw $e;
         }
 
-        // A user has one counted request in flight per plugin: a second one sent meanwhile is refused here, before
-        // the request limit is counted, so it spends nothing and sends nothing. Privacy requests take no turn.
-        $userid = $this->get_limited_userid($payload);
-        $component = $this->pluginidentity->get_component();
-        $privacy = self::is_privacy_path($path);
+        // The request limit is held by the services (one counter, reserved before the generation starts): this
+        // site only sends the request, signed (see perform_request) and with the limits of the site.
+        $httpstatus = 0;
         try {
-            $turn = request_inflight::enter($path, $userid, $component, $this->followupofcountedflow);
-        } catch (request_in_progress $e) {
-            $audit->refused($e);
+            $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
+            $result = $decode ? self::decode_json_body($response) : $response;
+        } catch (\Throwable $e) {
+            $audit->failed($e, $httpstatus);
             throw $e;
         }
+        $audit->succeeded($httpstatus);
 
-        try {
-            // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches
-            // the caller as the same rate limit error the service gives when its credit limit is exceeded. A privacy
-            // request is never counted.
-            $use = request_use::uncounted();
-            if (!$privacy) {
-                $use = request_limiter::reserve_for_path($path, $userid, null, $component, $this->followupofcountedflow);
-            }
-            if ($use->resetat > 0) {
-                $e = new request_limit_exceeded($use->resetat);
-                $audit->refused($e);
-                throw $e;
-            }
-
-            $httpstatus = 0;
-            try {
-                $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
-                $result = $decode ? self::decode_json_body($response) : $response;
-            } catch (\Throwable $e) {
-                $this->give_back_refused_use($use, $e, $httpstatus);
-                $audit->failed($e, $httpstatus);
-                throw $e;
-            }
-            $audit->succeeded($httpstatus);
-
-            return $result;
-        } finally {
-            $turn?->release();
-        }
-    }
-
-    /**
-     * Give back the use the site counted when the service refused the request before running it: a 429 for the
-     * request limit, or a 503 saying that the request limit was unavailable.
-     *
-     * The service did not count that request, so keeping the use would leave the counter of the site ahead of the one
-     * of the service and block the retry of the user. Any other failure keeps the use, because the request may have
-     * run (a 503 of an upstream after the model, a timeout after sending); so does a refusal of the limit of this
-     * site, which counted nothing.
-     *
-     * @param request_use $use What the limit counted for the request.
-     * @param \Throwable $failure What the request threw.
-     * @param int $httpstatus HTTP status of the answer.
-     * @return void
-     */
-    private function give_back_refused_use(request_use $use, \Throwable $failure, int $httpstatus): void {
-        $refused = $httpstatus === 429 && $failure instanceof request_limit_exceeded;
-        if ($refused || $failure instanceof request_limit_unavailable) {
-            request_limiter::refund($use);
-        }
-    }
-
-    /**
-     * User whose requests the request limit counts: the numeric user a consumer plugin names in the payload, else
-     * the current user. 0 when there is none (cli, cron), which is not limited.
-     *
-     * @param mixed $payload Data for request.
-     * @return int
-     */
-    private function get_limited_userid($payload): int {
-        global $USER;
-        $named = is_array($payload) ? ($payload['userid'] ?? null) : null;
-        if (is_numeric($named) && (int) $named > 0) {
-            return (int) $named;
-        }
-        return (int) ($USER->id ?? 0);
+        return $result;
     }
 
     /**

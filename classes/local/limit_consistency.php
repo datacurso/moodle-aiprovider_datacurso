@@ -83,7 +83,7 @@ class limit_consistency {
      */
     public static function get_warning(string $serviceid): ?string {
         // A limit that counts flows, not requests, cannot be compared with the credits of a request.
-        if (!request_limiter::is_supported($serviceid) || in_array($serviceid, request_limit_defaults::FLOW_COUNTED, true)) {
+        if (!request_limit_defaults::has_counter($serviceid) || in_array($serviceid, request_limit_defaults::FLOW_COUNTED, true)) {
             return null;
         }
         $credit = limit_settings::get_credit_settings($serviceid);

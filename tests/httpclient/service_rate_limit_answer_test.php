@@ -21,7 +21,6 @@ defined('MOODLE_INTERNAL') || die();
 require_once(__DIR__ . '/../fixtures/fake_transport_client.php');
 
 use aiprovider_datacurso\local\request_in_progress;
-use aiprovider_datacurso\local\request_inflight;
 use aiprovider_datacurso\local\request_limit_exceeded;
 
 /**
@@ -100,8 +99,8 @@ final class service_rate_limit_answer_test extends \advanced_testcase {
         $e = $this->send_and_catch(json_encode(['detail' => 'request_in_progress']));
 
         $this->assertInstanceOf(request_in_progress::class, $e);
-        $this->assertGreaterThanOrEqual($before + request_inflight::RETRY_AFTER, $e->resetat);
-        $this->assertLessThanOrEqual(time() + request_inflight::RETRY_AFTER, $e->resetat);
+        $this->assertGreaterThanOrEqual($before + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $e->resetat);
+        $this->assertLessThanOrEqual(time() + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $e->resetat);
     }
 
     /**
@@ -119,11 +118,11 @@ final class service_rate_limit_answer_test extends \advanced_testcase {
         $this->resetDebugging();
 
         $this->assertInstanceOf(request_limit_exceeded::class, $limit);
-        $this->assertGreaterThanOrEqual($before + request_inflight::RETRY_AFTER, $limit->resetat);
-        $this->assertLessThanOrEqual(time() + request_inflight::RETRY_AFTER, $limit->resetat);
+        $this->assertGreaterThanOrEqual($before + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $limit->resetat);
+        $this->assertLessThanOrEqual(time() + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $limit->resetat);
         $this->assertInstanceOf(request_in_progress::class, $progress);
-        $this->assertGreaterThanOrEqual($before + request_inflight::RETRY_AFTER, $progress->resetat);
-        $this->assertLessThanOrEqual(time() + request_inflight::RETRY_AFTER, $progress->resetat);
+        $this->assertGreaterThanOrEqual($before + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $progress->resetat);
+        $this->assertLessThanOrEqual(time() + \aiprovider_datacurso\local\service_refusal::RETRY_AFTER, $progress->resetat);
         $this->assertNotInstanceOf(request_limit_exceeded::class, $old);
         $this->assertSame('error_ratelimit_exceeded', $old->errorcode);
     }
