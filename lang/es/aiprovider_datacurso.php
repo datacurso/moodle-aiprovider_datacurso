@@ -355,6 +355,7 @@ $string['remainingtokens'] = 'Saldo restante';
 $string['reportspagetitle'] = 'Informes del proveedor de IA Datacurso';
 $string['request_limit_unavailable'] = 'No se pudo comprobar el límite de solicitudes en este momento, por lo que la solicitud no se envió. Inténtelo de nuevo en unos minutos.';
 $string['request_signature_invalid'] = 'El servicio no pudo verificar que esta solicitud proviene de este sitio. Inténtelo de nuevo; si el problema continúa, contacte con el administrador del sitio.';
+$string['request_site_limit_reached'] = 'La licencia alcanzó el número máximo de sitios registrados. Contacta con soporte.';
 $string['requestlimit_defaultvalue'] = 'Valor que se aplica hasta que guardes uno distinto: {$a->limit} solicitudes por {$a->windowvalue} {$a->windowunit}.';
 $string['requestlimit_enable'] = 'Activar el límite de solicitudes';
 $string['requestlimit_enable_help'] = 'Viene activado por defecto con un valor documentado; desactívalo aquí solo si no quieres ningún límite. Si se activa, cada usuario puede enviar como máximo el número de solicitudes configurado a este plugin por ventana. El límite se registra, firmado, en los servicios de Datacurso y allí se cuenta antes de ejecutar la solicitud, por lo que las solicitudes simultáneas no pueden superarlo. Cada solicitud cuenta, incluso la que luego falla.';

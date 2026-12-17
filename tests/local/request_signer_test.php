@@ -169,4 +169,49 @@ final class request_signer_test extends \advanced_testcase {
         $this->assertStringNotContainsString(self::SECRET, implode('|', $headers));
         $this->assertStringNotContainsString(self::SECRET, base64_decode(explode('.', $headers['X-Datacurso-Token'])[1]));
     }
+
+    /**
+     * Plugins with their own HTTP client get the header lines of a signed request: token over the exact bytes, path with
+     * its prefix and query, the component, the request id and the identity headers of that same component.
+     */
+    public function test_header_lines_sign_a_request_of_a_plugin_with_its_own_client(): void {
+        $body = '{"userid":"abc","q":"héllo"}';
+        $lines = request_signer::header_lines(
+            self::LICENSE,
+            'local_dttutor',
+            'POST',
+            'https://ai.example.test/api/v1/provider/chat/completions?x=1',
+            $body,
+            'abc',
+            ['X-RateLimit-Enable: 1', 'X-RateLimit-Limit: 500', 'X-RateLimit-WindowSeconds: 3600', 'X-RateLimit-MaxPerAction: 20']
+        );
+
+        $byname = [];
+        foreach ($lines as $line) {
+            [$name, $value] = explode(': ', $line, 2);
+            $byname[$name] = $value;
+        }
+        $claims = $this->decode($byname['X-Datacurso-Token']);
+        $this->assertSame('local_dttutor', $claims['cmp']);
+        $this->assertSame('local_dttutor', $byname['X-Plugin-Name']);
+        $this->assertSame('/api/v1/provider/chat/completions?x=1', $claims['p']);
+        $this->assertSame('POST', $claims['m']);
+        $this->assertSame('abc', $claims['sub']);
+        $this->assertSame(hash('sha256', $body), $claims['bh']);
+        $this->assertSame(hash('sha256', '1|500|3600|20'), $claims['rl']);
+        $this->assertSame($claims['jti'], $byname['X-Request-Id']);
+    }
+
+    /**
+     * Without a signing secret the request id is still sent, and there is no token.
+     */
+    public function test_header_lines_without_secret_still_carry_the_request_id(): void {
+        unset_config(site_config_secret::SECRET, 'aiprovider_datacurso');
+
+        $lines = request_signer::header_lines(self::LICENSE, 'local_dttutor', 'POST', 'https://a.test/x', '{}', '', []);
+
+        $text = implode("\n", $lines);
+        $this->assertStringContainsString('X-Request-Id: ', $text);
+        $this->assertStringNotContainsString('X-Datacurso-Token', $text);
+    }
 }

@@ -100,6 +100,49 @@ final class request_signer {
     }
 
     /**
+     * Header lines of a signed request, for the plugins that send it with their own HTTP client.
+     *
+     * It is the same signature as the one of the provider client: the token covers the exact bytes of the body, the path
+     * of the URL (with its prefix and query) and the component; `X-Request-Id` is always present; the identity headers
+     * (`X-Plugin-Name`, version and build) are those of that same component, so they agree with the token.
+     *
+     * @param string $licensekey License key of the site.
+     * @param string $component Plugin that makes the request (`local_dttutor`).
+     * @param string $method HTTP method.
+     * @param string $url Full URL that is called.
+     * @param string $body Exact bytes of the body that is sent, empty when there is none.
+     * @param string $sub User as it travels in the body (the pseudonym), empty when there is none.
+     * @param string[] $ratelimitlines The `X-RateLimit-*` header lines that are sent with the request, if any.
+     * @return string[] Header lines (`Name: value`) to add to the request.
+     */
+    public static function header_lines(
+        string $licensekey,
+        string $component,
+        string $method,
+        string $url,
+        string $body,
+        string $sub,
+        array $ratelimitlines
+    ): array {
+        $ratelimit = [];
+        foreach ($ratelimitlines as $line) {
+            if (str_contains($line, ':')) {
+                [$name, $value] = explode(':', $line, 2);
+                $ratelimit[trim($name)] = trim($value);
+            }
+        }
+        $query = parse_url($url, PHP_URL_QUERY);
+        $path = (string) parse_url($url, PHP_URL_PATH) . ($query ? '?' . $query : '');
+        $signed = self::headers($licensekey, $component, $method, $path, $body, $sub, $ratelimit);
+
+        $lines = [];
+        foreach ($signed as $name => $value) {
+            $lines[] = $name . ': ' . $value;
+        }
+        return array_merge($lines, (new \aiprovider_datacurso\httpclient\plugin_identity($component))->get_headers());
+    }
+
+    /**
      * Hash of the credit limit headers, in the order and form of the contract.
      *
      * @param array<string, string> $ratelimit Credit limit headers actually sent, name => value.

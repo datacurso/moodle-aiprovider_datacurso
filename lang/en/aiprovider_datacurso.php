@@ -355,6 +355,7 @@ $string['remainingtokens'] = 'Remaining balance';
 $string['reportspagetitle'] = 'Datacurso AI Provider reports';
 $string['request_limit_unavailable'] = 'The request limit could not be checked right now, so the request was not sent. Please try again in a few minutes.';
 $string['request_signature_invalid'] = 'The service could not verify that this request comes from this site. Try again; if the problem continues, contact your site administrator.';
+$string['request_site_limit_reached'] = 'The license reached the maximum number of registered sites. Contact support.';
 $string['requestlimit_defaultvalue'] = 'Value that applies until you save a different one: {$a->limit} requests per {$a->windowvalue} {$a->windowunit}.';
 $string['requestlimit_enable'] = 'Enable request limit';
 $string['requestlimit_enable_help'] = 'It is enabled by default with a documented value; turn it off here only if you do not want any limit. If enabled, each user can send at most the configured number of requests to this plugin per window. The limit is registered, signed, with the Datacurso services and counted there before the request runs, so simultaneous requests cannot exceed it. Every request counts, even one that later fails.';

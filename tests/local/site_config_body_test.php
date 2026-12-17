@@ -39,8 +39,23 @@ final class site_config_body_test extends \advanced_testcase {
         $this->assertEqualsCanonicalizing([
             'local_socialcert', 'local_datacurso_ratings', 'report_lifestory', 'local_forum_ai', 'local_assign_ai',
             'local_dttutor', 'local_dttutor_messages', 'provider_text', 'provider_image', 'local_coursegen_course',
-            'local_coursegen_activity', 'local_coursedynamicrules',
+            'local_coursegen_activity', 'local_coursedynamicrules', 'local_jedomi',
         ], array_keys($body['request_limits']));
+    }
+
+    /**
+     * The limit of Jedomi is registered: one question is one request, and the default is 100 a day.
+     */
+    public function test_the_jedomi_limit_is_sent(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            ['enable' => true, 'limit' => 100, 'window_seconds' => 86400, 'single' => true],
+            site_config_body::build()['request_limits']['local_jedomi']
+        );
+
+        set_config('ratelimit_local_jedomi_requests_limit', 7, 'aiprovider_datacurso');
+        $this->assertSame(7, site_config_body::build()['request_limits']['local_jedomi']['limit']);
     }
 
     /**

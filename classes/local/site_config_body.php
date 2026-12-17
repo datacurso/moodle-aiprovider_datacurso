@@ -22,8 +22,8 @@ use aiprovider_datacurso\httpclient\datacurso_api_base;
  * Builds the body of POST /site-config: the limits this site chose, in the names the token manager uses.
  *
  * Moodle keeps one request limit per counter (see {@see request_limit_defaults}) and the token manager names the
- * counters of the contract. Two of them are named differently on each side, and one exists only in Moodle
- * (`local_jedomi`, which the services do not count by request): it is not sent. The messages of the AI tutor
+ * counters of the contract. Two of them are named differently on each side. Jedomi is counted by the services too
+ * (one question is one request; its follow-up rounds do not count). The messages of the AI tutor
  * (`local_dttutor_messages`) are counted by the service, which needs the limit the site chose.
  *
  * @package    aiprovider_datacurso
@@ -58,6 +58,7 @@ final class site_config_body {
         'local_coursegen' => 'local_coursegen_course',
         request_limit_defaults::COUNTER_COURSEGEN_ACTIVITY => 'local_coursegen_activity',
         'local_coursedynamicrules' => 'local_coursedynamicrules',
+        'local_jedomi' => 'local_jedomi',
     ];
 
     /**

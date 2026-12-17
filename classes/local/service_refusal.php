@@ -34,6 +34,9 @@ final class service_refusal {
     /** @var string Reason: the user already has a request running. */
     public const REASON_IN_PROGRESS = 'request_in_progress';
 
+    /** @var string Detail of a 429 when the license reached its maximum number of registered sites. */
+    public const REASON_SITE_LIMIT = 'request_site_limit_reached';
+
     /** @var string Reason of a 503 of the plugins service: the request limit could not decide. */
     public const REASON_UNAVAILABLE = 'request_limit_unavailable';
 
@@ -79,6 +82,7 @@ final class service_refusal {
      * the site print an arbitrary string of the plugin. The limit strings take the reset time, already formatted.
      */
     private const MESSAGE_STRINGS = [
+        'request_site_limit_reached' => ['request_site_limit_reached', false],
         'request_limit_exceeded' => ['error_ratelimit_exceeded', true],
         'rate_limit_exceeded' => ['error_ratelimit_exceeded', true],
         'request_in_progress' => ['error_request_in_progress', false],
@@ -128,6 +132,9 @@ final class service_refusal {
         if ($detail === self::REASON_IN_PROGRESS) {
             $resetat = self::reset_or_default($resetat);
             return new request_in_progress($resetat, self::get_message($body, $resetat));
+        }
+        if ($detail === self::REASON_SITE_LIMIT) {
+            return new service_refusal_error(self::REASON_SITE_LIMIT, self::get_message($body, 0));
         }
         if ($detail === self::REASON_LIMIT) {
             $resetat = self::reset_or_default($resetat);

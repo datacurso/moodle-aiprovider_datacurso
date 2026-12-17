@@ -290,6 +290,19 @@ final class service_message_test extends \advanced_testcase {
     }
 
     /**
+     * A 429 that says the license reached its maximum number of sites shows its string, not the request limit one.
+     */
+    public function test_the_site_limit_of_the_license_shows_its_string(): void {
+        $body = $this->refusal('request_site_limit_reached', 'request_site_limit_reached', [], 'Too many sites.');
+        $e = $this->client_throws(429, $body);
+
+        $this->assertNotInstanceOf(request_limit_exceeded::class, $e);
+        $this->assertSame('request_site_limit_reached', $e->errorcode);
+        $this->assertSame(get_string('request_site_limit_reached', 'aiprovider_datacurso'), $e->getMessage());
+        $this->assertStringContainsString('sites', $e->getMessage());
+    }
+
+    /**
      * A 401 that says the signature is invalid shows its string; any other 401 stays the generic error.
      */
     public function test_a_rejected_signature_shows_its_string(): void {
