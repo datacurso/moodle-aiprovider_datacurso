@@ -216,18 +216,17 @@ reached first blocks the request:
   consumption of an action: the real charge is still calculated by the token manager. A credit limit of 0 is unlimited.
 - **Request limit.** The requests a user can send in the window. It is **on by default for every suite service**, with
   the documented value of the table below, so a site that configured nothing is already protected and nothing errors.
-  Moodle counts the requests before each one is sent, under a lock, so simultaneous requests of one user cannot exceed
-  the limit (MindFree report 5: 61 of 61 simultaneous requests used to reach the service with the limit off). Every
-  request counts, even one that later fails. When the limit is reached the request is not sent and the user sees the
-  same "try again on" message as for the credit limit. Requests without a user (cron, cli) are not limited, and neither
-  are the privacy requests (`/privacy/...`): a deletion of personal data is never blocked. If the counter cannot be
-  locked the request is refused. The request limit stays in Moodle and is not sent to the services.
-- **One request at a time.** A user can have only one counted request of a plugin in progress. Another one sent before
-  the first finishes is refused at once with "You already have a request in progress", before the request limit is counted
-  and before anything is sent, so it spends nothing. Without it, a script could send the whole allowance at the same
-  instant: with a limit of 100, 100 simultaneous requests would all pass. It is **on by default** and each plugin's settings
-  page has **One request at a time** to turn it off. The turn is per user and plugin, so other users and other plugins are
-  never blocked; follow-ups of a flow already counted, privacy requests and background tasks (cron) take no turn.
+  The **services count it**, in one single counter reserved before the generation starts; Moodle does not count. The
+  provider registers the limit of the site, signed, with the token manager (after saving a plugin's settings, after the
+  license key changes and by a daily task), and every request it sends is signed (`X-Datacurso-Token`, a JWT of 60
+  seconds over the exact request) so the limit cannot be bypassed by calling the services directly. When the limit is
+  reached the service answers 429 and the user sees the "try again on" message, in the language and time zone of the
+  user. Requests without a user (cron, cli) and the privacy requests (`/privacy/...`) are not limited: a deletion of
+  personal data is never blocked.
+- **One request at a time.** A user can have only one counted request of a plugin in progress. The service refuses
+  another one sent before the first finishes with "You already have a request in progress", before anything runs. It is
+  **on by default** and each plugin's settings page has **One request at a time**; only the signed registration of the
+  site can turn it off. The turn is per user and plugin, so other users and other plugins are never blocked.
 
   | Plugin | Default | What counts |
   |---|---|---|
@@ -471,9 +470,9 @@ earlier than 1.6.0 hold the Moodle user id instead of the pseudonym.
 
 ### What the token manager service keeps per user
 
-The request limit is counted in Moodle, in the table `aiprovider_datacurso_reqlimit` (user, service, start of the window,
-number of requests and time of the last change). The privacy API exports and deletes it with the rest of the user's data.
-Nothing of it is sent to the services.
+The request limit is counted by the services, not by Moodle. The table `aiprovider_datacurso_reqlimit` of earlier
+versions (user, service, start of the window, number of requests and time of the last change) is no longer written; the
+privacy API still exports and deletes its rows until the table is dropped in the next release.
 
 The token manager service applies the per-user consumption limits and reports consumption to the shop. Moodle does not
 call it directly: it receives the user pseudonym, the `site_id`, the service and the `X-RateLimit-*` values from the AI
