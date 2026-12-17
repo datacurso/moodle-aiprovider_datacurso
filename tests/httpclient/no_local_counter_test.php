@@ -83,7 +83,8 @@ final class no_local_counter_test extends \advanced_testcase {
 
         foreach (range(1, 3) as $unused) {
             $action = new generate_text(\context_system::instance()->id, (int) $USER->id, 'hi');
-            $processor = new class (new \aiprovider_datacurso\provider(), $action) extends \aiprovider_datacurso\process_generate_text {
+            $provider = new \aiprovider_datacurso\provider();
+            $processor = new class ($provider, $action) extends \aiprovider_datacurso\process_generate_text {
                 #[\Override]
                 protected function get_endpoint(): UriInterface {
                     return new Uri('https://example.invalid/provider/chat/completions');

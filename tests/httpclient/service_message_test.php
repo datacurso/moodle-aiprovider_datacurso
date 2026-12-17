@@ -62,7 +62,13 @@ final class service_message_test extends \advanced_testcase {
      * @param int|null $resetat Reset time at the top of the body.
      * @return string
      */
-    private function refusal(string $detail, ?string $stringid, array $args = [], string $text = 'Fallback text.', ?int $resetat = null): string {
+    private function refusal(
+        string $detail,
+        ?string $stringid,
+        array $args = [],
+        string $text = 'Fallback text.',
+        ?int $resetat = null
+    ): string {
         $body = ['detail' => $detail, 'reset_at' => $resetat];
         if ($stringid !== null) {
             $body['message'] = ['string_id' => $stringid, 'string' => $text, 'string_args' => (object) $args];
@@ -101,7 +107,8 @@ final class service_message_test extends \advanced_testcase {
         $mock = new MockHandler([new Response($status, [], $body)]);
         \core\di::set(\core\http_client::class, new \core\http_client(['handler' => HandlerStack::create($mock)]));
         $action = new generate_text(\context_system::instance()->id, (int) $USER->id, 'hi');
-        $processor = new class (new \aiprovider_datacurso\provider(), $action) extends \aiprovider_datacurso\process_generate_text {
+        $provider = new \aiprovider_datacurso\provider();
+        $processor = new class ($provider, $action) extends \aiprovider_datacurso\process_generate_text {
             #[\Override]
             protected function get_endpoint(): UriInterface {
                 return new Uri('https://example.invalid/provider/chat/completions');
@@ -127,13 +134,15 @@ final class service_message_test extends \advanced_testcase {
      */
     public function test_request_limit_exceeded_uses_the_string_and_the_user_time_zone(): void {
         $resetat = time() + 1800;
-        $body = $this->refusal('request_limit_exceeded', 'request_limit_exceeded', ['reset_at' => $resetat, 'limit' => 5], 'Limit.', $resetat);
+        $args = ['reset_at' => $resetat, 'limit' => 5];
+        $body = $this->refusal('request_limit_exceeded', 'request_limit_exceeded', $args, 'Limit.', $resetat);
 
         $e = $this->client_throws(429, $body);
 
         $this->assertInstanceOf(request_limit_exceeded::class, $e);
         $this->assertSame('error_ratelimit_exceeded', $e->errorcode);
-        $this->assertSame(get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat)), $e->getMessage());
+        $expected = get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat));
+        $this->assertSame($expected, $e->getMessage());
         $this->assertStringNotContainsString('Limit.', $e->getMessage());
         $this->assertSame('Pacific/Auckland', \core_date::get_user_timezone());
         $this->assertNotSame(
@@ -171,6 +180,30 @@ final class service_message_test extends \advanced_testcase {
     }
 
     /**
+     * No angle bracket survives in the text of a service, so no markup can be built from it in any page that shows it.
+     */
+    public function test_the_text_of_the_service_has_no_angle_brackets(): void {
+        $body = $this->refusal('request_in_progress', 'unknown_id', [], 'Wait 5 > 3 <img src=x onerror=alert(1)> or <script');
+
+        $e = $this->client_throws(429, $body);
+
+        $this->assertStringNotContainsString('<', $e->getMessage());
+        $this->assertStringNotContainsString('>', $e->getMessage());
+        $this->assertStringContainsString('Wait 5', $e->getMessage());
+    }
+
+    /**
+     * A text of the service is cut to a bounded length.
+     */
+    public function test_the_text_of_the_service_is_bounded(): void {
+        $body = $this->refusal('request_in_progress', 'unknown_id', [], str_repeat('a', 5000));
+
+        $e = $this->client_throws(429, $body);
+
+        $this->assertSame(300, \core_text::strlen($e->getMessage()));
+    }
+
+    /**
      * An id of a string that exists but is not one of the refusals is never used: the text of the service is shown.
      */
     public function test_only_the_strings_of_the_refusals_can_be_named(): void {
@@ -199,7 +232,8 @@ final class service_message_test extends \advanced_testcase {
 
         $e = $this->client_throws(429, $this->refusal('request_limit_exceeded', null, [], '', $resetat));
 
-        $this->assertSame(get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat)), $e->getMessage());
+        $expected = get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat));
+        $this->assertSame($expected, $e->getMessage());
     }
 
     /**
@@ -242,7 +276,8 @@ final class service_message_test extends \advanced_testcase {
      * A 401 that says the signature is invalid shows its string; any other 401 stays the generic error.
      */
     public function test_a_rejected_signature_shows_its_string(): void {
-        $e = $this->client_throws(401, $this->refusal('request_signature_invalid', 'request_signature_invalid', [], 'Bad signature.'));
+        $body = $this->refusal('request_signature_invalid', 'request_signature_invalid', [], 'Bad signature.');
+        $e = $this->client_throws(401, $body);
 
         $this->assertSame('request_signature_invalid', $e->errorcode);
         $this->assertSame(get_string('request_signature_invalid', 'aiprovider_datacurso'), $e->getMessage());
@@ -261,7 +296,8 @@ final class service_message_test extends \advanced_testcase {
         $e = $this->client_throws(403, $body);
 
         $this->assertInstanceOf(request_limit_exceeded::class, $e);
-        $this->assertSame(get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat)), $e->getMessage());
+        $expected = get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $this->shown($resetat));
+        $this->assertSame($expected, $e->getMessage());
     }
 
     /**
@@ -296,11 +332,13 @@ final class service_message_test extends \advanced_testcase {
      * @param string $lang Language code.
      */
     public function test_the_strings_of_the_refusals_exist_in_english_and_spanish(string $lang): void {
-        foreach (['error_ratelimit_exceeded', 'error_request_in_progress', 'request_limit_unavailable', 'request_signature_invalid'] as $key) {
+        $keys = ['error_ratelimit_exceeded', 'error_request_in_progress', 'request_limit_unavailable', 'request_signature_invalid'];
+        foreach ($keys as $key) {
             $text = get_string_manager()->get_string($key, 'aiprovider_datacurso', '14 Dec', $lang);
             $this->assertStringNotContainsString('[[', $text, "{$key} in {$lang}");
         }
-        $this->assertStringContainsString('14 Dec', get_string_manager()->get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', '14 Dec', $lang));
+        $limit = get_string_manager()->get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', '14 Dec', $lang);
+        $this->assertStringContainsString('14 Dec', $limit);
     }
 
     /**

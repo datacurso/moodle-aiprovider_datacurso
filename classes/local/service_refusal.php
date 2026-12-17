@@ -208,7 +208,8 @@ final class service_refusal {
         if (!is_string($text)) {
             return null;
         }
-        $text = trim(\core_text::substr(clean_param(strip_tags($text), PARAM_TEXT), 0, self::MAX_FALLBACK_LENGTH));
+        $text = str_replace(['<', '>'], '', strip_tags($text));
+        $text = trim(\core_text::substr(clean_param($text, PARAM_TEXT), 0, self::MAX_FALLBACK_LENGTH));
         return $text === '' ? null : $text;
     }
 
