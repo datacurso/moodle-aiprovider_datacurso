@@ -81,11 +81,12 @@ final class privacy_provider_test extends provider_testcase {
     /**
      * One external location is declared per remote Datacurso system, including the token manager.
      */
-    public function test_declares_four_external_locations(): void {
+    public function test_declares_one_external_location_per_remote_system(): void {
         $locations = $this->get_items_by_type(external_location::class);
 
-        $this->assertSame(
-            ['datacurso_ai_services', 'datacurso_course_service', 'datacurso_shop', 'datacurso_token_manager'],
+        $this->assertEqualsCanonicalizing(
+            ['datacurso_ai_services', 'datacurso_course_service', 'datacurso_request_counter', 'datacurso_request_log',
+                'datacurso_shop', 'datacurso_token_manager'],
             array_keys($locations)
         );
     }
@@ -224,6 +225,41 @@ final class privacy_provider_test extends provider_testcase {
         $statement = get_string('privacy:metadata', 'aiprovider_datacurso');
 
         $this->assertStringNotContainsString('does not store', $statement);
+    }
+
+    /**
+     * The request counters and the request log now held by the Datacurso services are declared as external data,
+     * and the unused local counter table stays declared.
+     */
+    public function test_services_request_counter_and_log_are_declared(): void {
+        $items = [];
+        foreach ($this->get_collection()->get_collection() as $item) {
+            $items[$item->get_name()] = $item;
+        }
+
+        $this->assertArrayHasKey('datacurso_request_counter', $items);
+        $this->assertArrayHasKey('datacurso_request_log', $items);
+        $this->assertArrayHasKey('aiprovider_datacurso_reqlimit', $items);
+        $counter = $items['datacurso_request_counter'];
+        $this->assertInstanceOf(external_location::class, $counter);
+        $this->assertEqualsCanonicalizing(['userid', 'site', 'counter', 'window'], array_keys($counter->get_privacy_fields()));
+        $log = $items['datacurso_request_log'];
+        $this->assertInstanceOf(external_location::class, $log);
+        $this->assertEqualsCanonicalizing(
+            ['site', 'userid', 'route', 'signatureresult', 'plugin'],
+            array_keys($log->get_privacy_fields())
+        );
+        foreach ([$counter, $log] as $item) {
+            foreach (array_merge([$item->get_summary()], $item->get_privacy_fields()) as $id) {
+                foreach (['en', 'es'] as $lang) {
+                    if ($lang === 'es' && !get_string_manager()->translation_exists('es')) {
+                        continue;
+                    }
+                    $this->assertTrue(get_string_manager()->string_exists($id, 'aiprovider_datacurso'), $id);
+                }
+            }
+        }
+        $this->assertStringContainsString('90', get_string($log->get_summary(), 'aiprovider_datacurso'));
     }
 
     /**

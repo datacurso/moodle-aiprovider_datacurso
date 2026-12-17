@@ -3,6 +3,7 @@
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.
 
 ### Added
+- The privacy metadata declares the request counter and the 90-day request log that the Datacurso services now keep (pseudonymous user, site, route, signature result, plugin); the unused local counter table stays declared.
 - **Tool rounds follow the first call of their flow (`X-Follow-Up-Of`)**
   `datacurso_api_base::get_last_request()` tells the id of the last request (its `X-Request-Id`, the `jti` of its token) and `mark_follow_up_of()` makes the next requests send `X-Follow-Up-Of` with the id of the first call and the same `X-Service-Id` (`set_service_id()`), each with its own token. It replaces `mark_follow_up_of_counted_flow()`: the services decide whether the mark is honoured. Only plain identifiers are sent. A PUT is now sent as JSON, so its token signs the real bytes of the body.
 - **Every request to the services is signed (request limit v2)**

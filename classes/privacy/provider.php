@@ -110,7 +110,23 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'timecreated' => 'privacy:metadata:aiprovider_datacurso_consumption:timecreated',
         ], 'privacy:metadata:aiprovider_datacurso_consumption');
 
-        // Per-user request counters of the request limit. They stay in Moodle: nothing of them is sent to the services.
+        // Request limit v2: the single request counter lives in the Datacurso services, which keep, per site and
+        // pseudonymous user, the counter of each window, and a request log for 90 days.
+        $collection->add_external_location_link('datacurso_request_counter', [
+            'userid' => 'privacy:metadata:datacurso_request_counter:userid',
+            'site' => 'privacy:metadata:datacurso_request_counter:site',
+            'counter' => 'privacy:metadata:datacurso_request_counter:counter',
+            'window' => 'privacy:metadata:datacurso_request_counter:window',
+        ], 'privacy:metadata:datacurso_request_counter');
+        $collection->add_external_location_link('datacurso_request_log', [
+            'site' => 'privacy:metadata:datacurso_request_log:site',
+            'userid' => 'privacy:metadata:datacurso_request_log:userid',
+            'route' => 'privacy:metadata:datacurso_request_log:route',
+            'signatureresult' => 'privacy:metadata:datacurso_request_log:signatureresult',
+            'plugin' => 'privacy:metadata:datacurso_request_log:plugin',
+        ], 'privacy:metadata:datacurso_request_log');
+
+        // The old local counter table is no longer written; it is kept declared until it is dropped.
         $collection->add_database_table('aiprovider_datacurso_reqlimit', [
             'userid' => 'privacy:metadata:aiprovider_datacurso_reqlimit:userid',
             'service' => 'privacy:metadata:aiprovider_datacurso_reqlimit:service',
