@@ -253,4 +253,107 @@ final class request_signing_test extends \advanced_testcase {
         $this->assertNotSame('', $claims['rl']);
         $this->assertSame($claims['jti'], $captured->getHeaderLine('X-Request-Id'));
     }
+
+    /**
+     * A PUT with data sends the JSON it signs, with the JSON content type, never a multipart body signed as empty.
+     */
+    public function test_a_put_is_sent_and_signed_as_json(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_socialcert');
+
+        $client->request('PUT', '/certificate/answer', ['question' => 'héllo']);
+
+        $call = $curl->calls[0];
+        $lines = $call['options']['CURLOPT_HTTPHEADER'];
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertIsString($call['params']);
+        $this->assertSame('héllo', json_decode($call['params'], true)['question']);
+        $this->assertSame(hash('sha256', $call['params']), $claims['bh']);
+        $this->assertSame('PUT', $claims['m']);
+        $this->assertSame('application/json', $this->header_of($lines, 'Content-Type'));
+    }
+
+    /**
+     * The first call of a flow carries no follow-up header, and the client says which request it was.
+     */
+    public function test_the_first_call_of_a_flow_is_identified_and_follows_nothing(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_jedomi');
+
+        $client->request('POST', '/provider/chat/completions', ['messages' => []]);
+
+        $lines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertNull($this->header_of($lines, 'X-Follow-Up-Of'));
+        $this->assertSame($claims['jti'], $client->get_last_request()['requestid']);
+    }
+
+    /**
+     * A tool round, made by another client object, follows the first call: its own token, the id of the first one in
+     * X-Follow-Up-Of and the same X-Service-Id.
+     */
+    public function test_a_tool_round_follows_the_first_call(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $curl->enqueue('{"ok":true}');
+        $first = new fake_transport_client($curl, 'local_jedomi');
+        $first->set_service_id('local_jedomi');
+        $first->request('POST', '/provider/chat/completions', ['messages' => []]);
+        $flow = $first->get_last_request();
+
+        $second = new fake_transport_client($curl, 'local_jedomi');
+        $second->mark_follow_up_of($flow);
+        $second->request('POST', '/provider/chat/completions', ['messages' => [1]]);
+
+        $firstlines = $curl->calls[0]['options']['CURLOPT_HTTPHEADER'];
+        $lines = $curl->calls[1]['options']['CURLOPT_HTTPHEADER'];
+        $firstclaims = $this->decode($this->header_of($firstlines, 'X-Datacurso-Token'));
+        $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+        $this->assertNotSame($firstclaims['jti'], $claims['jti']);
+        $this->assertSame($firstclaims['jti'], $this->header_of($lines, 'X-Follow-Up-Of'));
+        $this->assertSame('local_jedomi', $this->header_of($lines, 'X-Service-Id'));
+        $this->assertSame($claims['jti'], $this->header_of($lines, 'X-Request-Id'));
+    }
+
+    /**
+     * With no signing secret the id to follow is the X-Request-Id of the first call.
+     */
+    public function test_an_unsigned_flow_follows_the_request_id(): void {
+        unset_config(site_config_secret::SECRET, 'aiprovider_datacurso');
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $curl->enqueue('{"ok":true}');
+        $first = new fake_transport_client($curl, 'local_jedomi');
+        $first->request('POST', '/provider/chat/completions', []);
+        $second = new fake_transport_client($curl, 'local_jedomi');
+        $second->mark_follow_up_of($first->get_last_request());
+        $second->request('POST', '/provider/chat/completions', []);
+
+        $this->assertSame(
+            $this->header_of($curl->calls[0]['options']['CURLOPT_HTTPHEADER'], 'X-Request-Id'),
+            $this->header_of($curl->calls[1]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of')
+        );
+        $this->assertNull($this->header_of($curl->calls[0]['options']['CURLOPT_HTTPHEADER'], 'X-Service-Id'));
+    }
+
+    /**
+     * An identifier that could split a header is never sent, and null clears the mark.
+     */
+    public function test_a_hostile_follow_up_id_is_ignored_and_null_clears_the_mark(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_jedomi');
+
+        $client->mark_follow_up_of(['requestid' => "abc\r\nX-Evil: 1", 'serviceid' => null]);
+        $client->request('POST', '/provider/chat/completions', []);
+        $client->mark_follow_up_of(['requestid' => str_repeat('a', 32), 'serviceid' => null]);
+        $client->mark_follow_up_of(null);
+        $client->request('POST', '/provider/chat/completions', []);
+
+        $this->assertNull($this->header_of($curl->calls[0]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of'));
+        $this->assertNull($this->header_of($curl->calls[1]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of'));
+    }
 }

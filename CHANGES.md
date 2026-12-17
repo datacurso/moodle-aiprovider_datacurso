@@ -3,6 +3,8 @@
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.
 
 ### Added
+- **Tool rounds follow the first call of their flow (`X-Follow-Up-Of`)**
+  `datacurso_api_base::get_last_request()` tells the id of the last request (its `X-Request-Id`, the `jti` of its token) and `mark_follow_up_of()` makes the next requests send `X-Follow-Up-Of` with the id of the first call and the same `X-Service-Id` (`set_service_id()`), each with its own token. It replaces `mark_follow_up_of_counted_flow()`: the services decide whether the mark is honoured. Only plain identifiers are sent. A PUT is now sent as JSON, so its token signs the real bytes of the body.
 - **Every request to the services is signed (request limit v2)**
   New `\aiprovider_datacurso\local\request_signer` builds a JWT (HS256, 60 seconds, one use id) with the signing secret of the site and the JWT library bundled with Moodle. It binds the request to the site, the license (hash), the user pseudonym, the plugin, the method, the path, the SHA-256 of the exact body that is sent and the hash of the credit limit headers, and it travels in `X-Datacurso-Token` together with `X-Request-Id` (the id of the token; a random one while the site has no secret yet). Both outbound paths send it (`datacurso_api_base` and the core AI processors, which now encode the body once so the hash is of the bytes sent). The registration of the site keeps its own HMAC. The secret is never sent, logged or put in a claim.
 - **The message of a service refusal is a string of this plugin**

@@ -63,6 +63,15 @@ class datacurso_api_base {
     /** @var int|null User the requests are made for, when the consumer plugin names one. */
     protected $auditrelateduserid = null;
 
+    /** @var string|null Service the requests declare in X-Service-Id, when the plugin names one. */
+    private ?string $serviceid = null;
+
+    /** @var string|null Request the following requests are a tool round of (X-Follow-Up-Of). */
+    private ?string $followupof = null;
+
+    /** @var array{requestid: string, serviceid: string|null}|null The last request this client sent. */
+    private ?array $lastrequest = null;
+
     /**
      * Constructor.
      *
@@ -144,6 +153,59 @@ class datacurso_api_base {
         $this->auditcontext = $context;
         $this->auditrelateduserid = $relateduserid;
         return $this;
+    }
+
+    /**
+     * Declare, in X-Service-Id, the service the requests of this client are made for.
+     *
+     * @param string|null $serviceid Service id, null to send none.
+     * @return static
+     */
+    public function set_service_id(?string $serviceid): static {
+        $this->serviceid = self::is_safe_id($serviceid) ? $serviceid : null;
+        return $this;
+    }
+
+    /**
+     * The last request this client sent, so a later round of the same flow can follow it.
+     *
+     * @return array{requestid: string, serviceid: string|null}|null Id the request carried in X-Request-Id (the jti of
+     *         its token when signed) and the service it declared; null before any request.
+     */
+    public function get_last_request(): ?array {
+        return $this->lastrequest;
+    }
+
+    /**
+     * Say that the next requests of this client are tool rounds of a flow whose first request was already counted.
+     *
+     * Each round keeps its own token and sends X-Follow-Up-Of with the id of the FIRST request and the same
+     * X-Service-Id. The services decide whether the mark is honoured: it never opens a flow for free. It must come from
+     * the server side of the plugin (its loop), never from a parameter of the browser.
+     *
+     * @param array{requestid: string, serviceid: string|null}|null $first What {@see get_last_request()} returned for the
+     *        first request of the flow; null to count the following requests again.
+     * @return static
+     */
+    public function mark_follow_up_of(?array $first): static {
+        $this->followupof = null;
+        if ($first !== null && self::is_safe_id($first['requestid'] ?? null)) {
+            $this->followupof = $first['requestid'];
+            if (self::is_safe_id($first['serviceid'] ?? null)) {
+                $this->serviceid = $first['serviceid'];
+            }
+        }
+        return $this;
+    }
+
+    /**
+     * Whether a value can travel in a header as an identifier: short, letters, digits and . _ - only.
+     *
+     * @param mixed $value Value to check.
+     * @return bool
+     */
+    private static function is_safe_id(mixed $value): bool {
+        return is_string($value) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $value) === 1;
     }
 
     /**
@@ -474,8 +536,9 @@ class datacurso_api_base {
             $defaultpayload = [];
         }
         // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a
-        // POST; the query is the one cURL appends to a GET; a multipart or form body (PUT, UPLOAD) is not known byte
-        // for byte before cURL builds it, so it is signed as empty, as is a DELETE, which sends no body.
+        // POST; the query is the one cURL appends to a GET; the body of a PUT is JSON too; a multipart
+        // upload is not known byte for byte before cURL builds it, so it is signed as empty (the services accept that only
+        // for multipart/form-data), as is a DELETE, which sends no body.
         switch (strtoupper($method)) {
             case 'GET':
                 $query = empty($payload) ? '' : ((str_contains($url, '?') ? '&' : '?') . http_build_query($payload, '', '&'));
@@ -496,12 +559,14 @@ class datacurso_api_base {
                 $response = $curl->post($url, $json, $options);
                 break;
             case 'PUT':
+                // Sent as JSON, like a POST, so the token signs the real bytes of the body.
                 $payload = array_merge($payload, $defaultpayload);
+                $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
                 $options['CURLOPT_HTTPHEADER'] = array_merge(
                     $options['CURLOPT_HTTPHEADER'],
-                    $this->get_signature_headers('PUT', $url, '', $payload, $ratelimit)
+                    $this->get_signature_headers('PUT', $url, $json, $payload, $ratelimit)
                 );
-                $response = $curl->put($url, $payload, $options);
+                $response = $curl->put($url, $json, $options);
                 break;
             case 'DELETE':
                 $options['CURLOPT_HTTPHEADER'] = array_merge(
@@ -667,6 +732,13 @@ class datacurso_api_base {
         );
         if (!$this->signs_requests($path)) {
             unset($headers[request_signer::HEADER_TOKEN]);
+        }
+        $this->lastrequest = ['requestid' => $headers[request_signer::HEADER_REQUEST_ID], 'serviceid' => $this->serviceid];
+        if ($this->serviceid !== null) {
+            $headers['X-Service-Id'] = $this->serviceid;
+        }
+        if ($this->followupof !== null) {
+            $headers['X-Follow-Up-Of'] = $this->followupof;
         }
         $lines = [];
         foreach ($headers as $name => $value) {
