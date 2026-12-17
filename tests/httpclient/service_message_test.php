@@ -225,6 +225,23 @@ final class service_message_test extends \advanced_testcase {
     }
 
     /**
+     * The reset time may come only inside the arguments of the string: it is bounded and shown the same way.
+     */
+    public function test_the_reset_time_of_the_string_arguments_is_used_when_the_body_has_none(): void {
+        $resetat = time() + 1200;
+        $body = $this->refusal('request_limit_exceeded', 'request_limit_exceeded', ['reset_at' => (string) $resetat], 'x', null);
+
+        $e = $this->client_throws(429, $body);
+
+        $this->assertInstanceOf(request_limit_exceeded::class, $e);
+        $this->assertSame($resetat, $e->resetat);
+        $this->assertStringContainsString($this->shown($resetat), $e->getMessage());
+
+        $hostile = $this->refusal('request_limit_exceeded', 'request_limit_exceeded', ['reset_at' => 99999999999], 'x', null);
+        $this->assertLessThanOrEqual(time() + 5, $this->client_throws(429, $hostile)->resetat);
+    }
+
+    /**
      * An answer without message (an older service) keeps the text it always had.
      */
     public function test_an_answer_without_message_keeps_the_usual_text(): void {

@@ -90,6 +90,30 @@ final class service_refusal {
     private const MAX_FALLBACK_LENGTH = 300;
 
     /**
+     * The reset time of an answer: the one at the top of the body, else the one in the arguments of the message.
+     *
+     * The services send the arguments as text, so a numeric string is read as a number. The value is bounded.
+     *
+     * @param mixed $decoded Decoded body of the answer.
+     * @return int Unix time, 0 when there is none that can be trusted.
+     */
+    private static function reset_at_of(mixed $decoded): int {
+        if (!is_array($decoded)) {
+            return 0;
+        }
+        $resetat = self::bounded_reset_at($decoded['reset_at'] ?? 0);
+        if ($resetat > 0) {
+            return $resetat;
+        }
+        $args = is_array($decoded['message'] ?? null) ? ($decoded['message']['string_args'] ?? null) : null;
+        $fromargs = is_array($args) ? ($args['reset_at'] ?? null) : null;
+        if (is_string($fromargs) && is_numeric($fromargs)) {
+            $fromargs = (int) $fromargs;
+        }
+        return self::bounded_reset_at($fromargs);
+    }
+
+    /**
      * Exception for the body of a 429 answer.
      *
      * @param string $body Body of the answer; it is not trusted and may not be JSON.
@@ -99,8 +123,7 @@ final class service_refusal {
     public static function from_too_many_requests(string $body): ?\moodle_exception {
         $decoded = json_decode($body, true);
         $detail = is_array($decoded) ? ($decoded['detail'] ?? null) : null;
-        $rawresetat = is_array($decoded) ? ($decoded['reset_at'] ?? 0) : 0;
-        $resetat = self::bounded_reset_at($rawresetat);
+        $resetat = self::reset_at_of($decoded);
 
         if ($detail === self::REASON_IN_PROGRESS) {
             $resetat = self::reset_or_default($resetat);
@@ -125,7 +148,7 @@ final class service_refusal {
         if (!is_array($decoded) || ($decoded['detail'] ?? null) !== self::REASON_CREDIT_LIMIT) {
             return null;
         }
-        $resetat = self::bounded_reset_at($decoded['reset_at'] ?? 0);
+        $resetat = self::reset_at_of($decoded);
         $message = self::get_message($body, $resetat);
         if ($resetat > 0) {
             return new request_limit_exceeded($resetat, 'error_ratelimit_exceeded', $message);
