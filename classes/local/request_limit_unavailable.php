@@ -19,8 +19,9 @@ namespace aiprovider_datacurso\local;
 /**
  * A service answered 503 because its request limit could not decide, so it refused the request before any work.
  *
- * It carries the error code of the generic HTTP error of a 503 and, when the service sent one, its message, so the user
- * is told that the limit could not decide and can try again.
+ * It has its own error code, with the string of the same name, so every layer that rebuilds the text from the error code
+ * (the AJAX web service layer, for one) shows the dedicated text and not the generic HTTP error. When the service sent a
+ * message, it is kept as the message of the exception.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -33,7 +34,7 @@ class request_limit_unavailable extends \moodle_exception {
      * @param string|null $message Text to show instead of the generic HTTP error, for example the one of the service.
      */
     public function __construct(?string $message = null) {
-        parent::__construct('httperror', 'aiprovider_datacurso', '', 503);
+        parent::__construct('request_limit_unavailable', 'aiprovider_datacurso');
         if ($message !== null) {
             $this->message = $message;
         }

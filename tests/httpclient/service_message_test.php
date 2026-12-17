@@ -263,8 +263,10 @@ final class service_message_test extends \advanced_testcase {
         $e = $this->client_throws(503, $this->refusal($detail, 'request_limit_unavailable', [], 'Unavailable.'));
 
         $this->assertInstanceOf(request_limit_unavailable::class, $e);
-        $this->assertSame('httperror', $e->errorcode);
+        $this->assertSame('request_limit_unavailable', $e->errorcode);
         $this->assertSame(get_string('request_limit_unavailable', 'aiprovider_datacurso'), $e->getMessage());
+        // The AJAX layer rebuilds the text from the error code, so the code alone must give the dedicated text.
+        $this->assertSame($e->getMessage(), get_string($e->errorcode, $e->module, $e->a));
     }
 
     /**
