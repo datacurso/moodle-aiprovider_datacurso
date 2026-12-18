@@ -265,6 +265,8 @@ reached first blocks the request:
   after the first, on its server side only, with `$client->mark_follow_up_of_counted_flow()`; the mark is honoured only
   when the user already has a counted request in the current window. Never derive it from a browser parameter.
 
+  **Telling the moment to try again.** `\aiprovider_datacurso\local\reset_time::format($resetat, $lang, $timezone)` words it relative to now, in the language and time zone of the user and without the year ("today at 9:03 PM", "tomorrow at 8:00 AM", "on Monday 21 December at 8:00 AM"). A plugin that builds its own limit text calls it instead of formatting the date itself.
+
 When both are enabled and they contradict, the settings page warns (saving is still allowed): if the request limit allows
 more credits per window than the credit limit, the credit limit applies first once enough credits are spent; if it allows
 fewer, the credit limit can never be reached and the request limit always applies first.

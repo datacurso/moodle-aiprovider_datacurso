@@ -44,7 +44,7 @@ class request_limit_exceeded extends \moodle_exception {
             $errorcode,
             'aiprovider_datacurso',
             '',
-            userdate($resetat, get_string('strftimedatetime', 'langconfig'))
+            reset_time::format($resetat)
         );
         if ($message !== null) {
             $this->message = $message;

@@ -126,7 +126,7 @@ final class service_message_test extends \advanced_testcase {
      * @return string
      */
     private function shown(int $resetat): string {
-        return userdate($resetat, get_string('strftimedatetime', 'langconfig'));
+        return \aiprovider_datacurso\local\reset_time::format($resetat);
     }
 
     /**
@@ -146,7 +146,7 @@ final class service_message_test extends \advanced_testcase {
         $this->assertStringNotContainsString('Limit.', $e->getMessage());
         $this->assertSame('Pacific/Auckland', \core_date::get_user_timezone());
         $this->assertNotSame(
-            userdate($resetat, get_string('strftimedatetime', 'langconfig'), 'UTC'),
+            \aiprovider_datacurso\local\reset_time::format($resetat, null, 'UTC'),
             $this->shown($resetat),
             'The reset time follows the time zone of the user.'
         );
@@ -333,6 +333,21 @@ final class service_message_test extends \advanced_testcase {
     }
 
     /**
+     * A limit refusal that carries no reset time says to try later, instead of ending in a missing moment.
+     */
+    public function test_a_limit_refusal_without_a_reset_time_says_to_try_later(): void {
+        $body = $this->refusal('rate_limit_exceeded', 'rate_limit_exceeded', [], 'Credits.');
+
+        $e = $this->client_throws(403, $body);
+
+        $this->assertSame(get_string('error_ratelimit_exceeded_later', 'aiprovider_datacurso'), $e->getMessage());
+        $this->assertSame(
+            'You have reached the AI usage limit. Please try again later.',
+            get_string('error_ratelimit_exceeded_later', 'aiprovider_datacurso')
+        );
+    }
+
+    /**
      * The processors of the core AI actions show the same texts.
      */
     public function test_the_processors_show_the_same_texts(): void {
@@ -371,6 +386,62 @@ final class service_message_test extends \advanced_testcase {
         }
         $limit = get_string_manager()->get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', '14 Dec', $lang);
         $this->assertStringContainsString('14 Dec', $limit);
+    }
+
+    /**
+     * The four refusals read as approved, in English and in Spanish with "usted", and the limit takes a relative moment.
+     */
+    public function test_the_refusals_read_as_approved(): void {
+        global $CFG;
+        // The test site has English only; the plugin ships its Spanish strings, so the language only has to exist.
+        $langdir = $CFG->dataroot . '/lang/es';
+        if (!is_dir($langdir)) {
+            mkdir($langdir, $CFG->directorypermissions, true);
+        }
+        file_put_contents(
+            $langdir . '/langconfig.php',
+            "<?php\n\$string['thislanguage'] = 'Espanol';\n\$string['thislanguageint'] = 'Spanish';\n"
+        );
+        $sm = get_string_manager();
+        $sm->reset_caches();
+        $when = 'today at 9:03 PM';
+        $this->assertSame(
+            'You have reached the AI usage limit. You can use it again today at 9:03 PM.',
+            $sm->get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $when, 'en')
+        );
+        $this->assertSame(
+            'This licence is already used on the maximum number of sites allowed. Please tell the site administrator.',
+            $sm->get_string('request_site_limit_reached', 'aiprovider_datacurso', null, 'en')
+        );
+        $this->assertSame(
+            'Your AI usage limit could not be checked right now, so the request was not sent. '
+                . 'Please try again in a few minutes.',
+            $sm->get_string('request_limit_unavailable', 'aiprovider_datacurso', null, 'en')
+        );
+        $this->assertSame(
+            'It could not be confirmed that the request comes from this site. Please try again; '
+                . 'if it keeps happening, tell the site administrator.',
+            $sm->get_string('request_signature_invalid', 'aiprovider_datacurso', null, 'en')
+        );
+
+        $this->assertSame(
+            'Alcanzó el límite de uso de IA. Podrá volver a usarla hoy a las 9:03 p. m.',
+            $sm->get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', 'hoy a las 9:03 p. m.', 'es')
+        );
+        $this->assertSame(
+            'Esta licencia ya se usa en el número máximo de sitios permitidos. Avise al administrador del sitio.',
+            $sm->get_string('request_site_limit_reached', 'aiprovider_datacurso', null, 'es')
+        );
+        $this->assertSame(
+            'No se pudo comprobar su límite de uso de IA en este momento, así que la solicitud no se envió. '
+                . 'Inténtelo de nuevo en unos minutos.',
+            $sm->get_string('request_limit_unavailable', 'aiprovider_datacurso', null, 'es')
+        );
+        $this->assertSame(
+            'No se pudo confirmar que la solicitud viene de este sitio. Inténtelo de nuevo; '
+                . 'si sigue pasando, avise al administrador del sitio.',
+            $sm->get_string('request_signature_invalid', 'aiprovider_datacurso', null, 'es')
+        );
     }
 
     /**

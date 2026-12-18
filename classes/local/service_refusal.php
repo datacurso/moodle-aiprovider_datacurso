@@ -228,6 +228,11 @@ final class service_refusal {
         $stringid = $message['string_id'] ?? null;
         if (is_string($stringid) && isset(self::MESSAGE_STRINGS[$stringid])) {
             [$key, $takesdate] = self::MESSAGE_STRINGS[$stringid];
+            if ($takesdate && $resetat <= 0) {
+                // A limit without a moment to try again cannot name one.
+                $key = 'error_ratelimit_exceeded_later';
+                $takesdate = false;
+            }
             if (get_string_manager()->string_exists($key, 'aiprovider_datacurso')) {
                 $a = $takesdate ? self::format_reset($resetat) : null;
                 return get_string($key, 'aiprovider_datacurso', $a);
@@ -250,7 +255,7 @@ final class service_refusal {
      * @return string
      */
     private static function format_reset(int $resetat): string {
-        return $resetat > 0 ? userdate($resetat, get_string('strftimedatetime', 'langconfig')) : '';
+        return reset_time::format($resetat);
     }
 
     /**

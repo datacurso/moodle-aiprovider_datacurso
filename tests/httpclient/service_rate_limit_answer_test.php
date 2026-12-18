@@ -74,7 +74,7 @@ final class service_rate_limit_answer_test extends \advanced_testcase {
         $this->assertSame($resetat, $e->resetat);
         $this->assertSame('error_ratelimit_exceeded', $e->errorcode);
         $this->assertStringContainsString(
-            userdate($resetat, get_string('strftimedatetime', 'langconfig')),
+            \aiprovider_datacurso\local\reset_time::format($resetat),
             $e->getMessage()
         );
     }

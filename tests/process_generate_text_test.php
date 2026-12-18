@@ -152,7 +152,7 @@ final class process_generate_text_test extends \advanced_testcase {
 
         $this->assertFalse($response->get_success());
         $this->assertSame(403, $response->get_errorcode());
-        $this->assertStringContainsString('exceeded', $response->get_errormessage());
+        $this->assertStringContainsString('usage limit', $response->get_errormessage());
     }
 
     /**
@@ -170,7 +170,7 @@ final class process_generate_text_test extends \advanced_testcase {
 
         $this->assertFalse($response->get_success());
         $this->assertStringNotContainsString(
-            userdate(99999999999, get_string('strftimedatetime', 'langconfig')),
+            \aiprovider_datacurso\local\reset_time::format(99999999999),
             $response->get_errormessage()
         );
     }
