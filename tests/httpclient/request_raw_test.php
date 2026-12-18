@@ -150,7 +150,16 @@ final class request_raw_test extends \advanced_testcase {
         $this->assertSame($json['method'], $raw['method']);
         $this->assertSame('https://ai.example.invalid' . self::PATH, $raw['url']);
         $this->assertSame($json['url'], $raw['url']);
-        $this->assertSame($json['options'], $raw['options']);
+        // Each request has its own identifier and token; everything else is the same.
+        $unique = static function (array $options): array {
+            $options['CURLOPT_HTTPHEADER'] = array_values(array_filter(
+                $options['CURLOPT_HTTPHEADER'],
+                static fn(string $line): bool => !str_starts_with($line, 'X-Request-Id: ')
+                    && !str_starts_with($line, 'X-Datacurso-Token: ')
+            ));
+            return $options;
+        };
+        $this->assertSame($unique($json['options']), $unique($raw['options']));
         $this->assertSame($json['params'], $raw['params']);
 
         $headers = $raw['options']['CURLOPT_HTTPHEADER'];

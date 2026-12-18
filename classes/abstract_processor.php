@@ -16,9 +16,11 @@
 
 namespace aiprovider_datacurso;
 
+use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
-use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\request_signer;
+use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
 use core_ai\process_base;
@@ -127,12 +129,10 @@ abstract class abstract_processor extends process_base {
     protected function query_ai_api(): array {
         global $USER;
 
-        $licensekey = get_config('aiprovider_datacurso', 'licensekey');
+        $licensekey = (string) get_config('aiprovider_datacurso', 'licensekey');
         // The single outbound path of the processors: the body builders receive the site-scoped
         // pseudonym of the user, so the raw Moodle id never reaches the AI service.
         $userid = outbound_privacy::pseudonymise_userid_value($this->action->get_configuration('userid') ?? $USER->id);
-
-        $client = \core\di::get(http_client::class);
 
         // Forward the per-service rate-limit config so plugins-ai-server enforces the credit limit
         // for the provider's own actions (text/summary/image) and accumulates the window counter.
@@ -156,33 +156,51 @@ abstract class abstract_processor extends process_base {
             ];
         }
 
-        // The per-user request limit is counted here, before anything is sent: a refusal reaches the caller as the
-        // same rate limit error the service gives, and nothing leaves Moodle.
-        $resetat = request_limiter::consume_for_path($path, (int) ($this->action->get_configuration('userid') ?? $USER->id));
-        if ($resetat > 0) {
-            $message = request_limiter::get_refusal_message($resetat);
-            $audit->refused(new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso'));
-            $this->apierrorcode = 'error_ratelimit_exceeded';
-            return [
-                'success' => false,
-                'errorcode' => 403,
-                'errormessage' => $message,
-            ];
-        }
+        return $this->send_to_service($licensekey, $userid, $ratelimitheaders, $audit);
+    }
+
+    /**
+     * Send the request to the AI service.
+     *
+     * The request limit is not counted here: the services hold the only counter.
+     *
+     * @param string $licensekey License key.
+     * @param mixed $userid Pseudonym of the user sent to the service.
+     * @param array $ratelimitheaders Credit limit headers for the service.
+     * @param request_audit $audit Audit record of the request.
+     * @return array Processed response data, either success or error.
+     */
+    private function send_to_service(string $licensekey, mixed $userid, array $ratelimitheaders, request_audit $audit): array {
+        $client = \core\di::get(http_client::class);
+
+        // The body is encoded here, once, so the token signs exactly the bytes that are sent.
+        $body = \GuzzleHttp\Utils::jsonEncode($this->build_request_body($userid));
+        $siteheaders = $this->get_site_headers();
+        $endpoint = $this->resolve_endpoint();
 
         try {
             // Verified HTTPS, no redirect (it would hand the license key to another host) and a total timeout.
             $response = $client->post(
-                $this->resolve_endpoint(),
+                $endpoint,
                 transport_policy::guzzle_options(transport_policy::AI_SERVICES_TIMEOUT) + [
                     RequestOptions::HEADERS => array_merge(
                         [
                             'Content-Type' => 'application/json',
                             'License-Key' => $licensekey,
                         ],
-                        $ratelimitheaders
+                        $siteheaders,
+                        $ratelimitheaders,
+                        request_signer::headers(
+                            $licensekey,
+                            'aiprovider_datacurso',
+                            'POST',
+                            $endpoint->getPath() . ($endpoint->getQuery() !== '' ? '?' . $endpoint->getQuery() : ''),
+                            $body,
+                            (string) $userid,
+                            $ratelimitheaders
+                        )
                     ),
-                    RequestOptions::JSON => $this->build_request_body($userid),
+                    RequestOptions::BODY => $body,
                     RequestOptions::HTTP_ERRORS => false,
                 ]
             );
@@ -211,6 +229,22 @@ abstract class abstract_processor extends process_base {
     }
 
     /**
+     * Headers that tell the service which site makes the request.
+     *
+     * The text and image routes forward their body to the model, so the site travels in headers, which the plugins
+     * service reads (`X-Site-Id` and `X-Site-Url`) to find the limits the site registered.
+     *
+     * @return array<string, string>
+     */
+    private function get_site_headers(): array {
+        global $CFG;
+        return [
+            'X-Site-Id' => datacurso_api_base::get_site_uuid(),
+            'X-Site-Url' => $CFG->wwwroot,
+        ];
+    }
+
+    /**
      * Handles error responses returned by the AI service.
      *
      * @param ResponseInterface $response HTTP response from the service.
@@ -222,16 +256,31 @@ abstract class abstract_processor extends process_base {
 
         $decoded = !empty($body) ? json_decode($body) : null;
 
+        // The service refuses before running anything when the user reached the request limit (429), already has a
+        // request running (429), when the limit could not decide (503) or when the signature of the request was not
+        // accepted (401). The text and the error code are the ones the plugin clients show for the same refusals; the
+        // 429 is reported as a 403, like the credit limit.
+        $refusal = match (true) {
+            $status === 429 => service_refusal::from_too_many_requests((string) $body),
+            $status === 503 => service_refusal::from_unavailable((string) $body),
+            $status === 401 => service_refusal::from_unauthorized((string) $body),
+            default => null,
+        };
+        if ($refusal !== null) {
+            $this->apierrorcode = $refusal->errorcode;
+            return [
+                'success' => false,
+                'errorcode' => $status === 429 ? 403 : $status,
+                'errormessage' => $refusal->getMessage(),
+            ];
+        }
+
         // Actionable 403 rejections (same handling as datacurso_api_base for the other plugins):
-        // rate limit exceeded (with the retry time), credits exhausted and license not allowed.
+        // credit limit exceeded (with the retry time), credits exhausted and license not allowed.
         if ($status === 403 && isset($decoded->detail)) {
             $actionable = null;
-            if ($decoded->detail === 'rate_limit_exceeded') {
-                $resetat = (int)($decoded->reset_at ?? 0);
-                $retryat = $resetat > 0
-                    ? userdate($resetat, get_string('strftimedatetime', 'langconfig'))
-                    : '';
-                $actionable = get_string('error_ratelimit_exceeded', 'aiprovider_datacurso', $retryat);
+            if ($decoded->detail === service_refusal::REASON_CREDIT_LIMIT) {
+                $actionable = service_refusal::from_credit_limit((string) $body)->getMessage();
                 $this->apierrorcode = 'error_ratelimit_exceeded';
             } else if ($decoded->detail === 'tokens_not_sufficient') {
                 $actionable = get_string('notenoughtokens', 'aiprovider_datacurso');

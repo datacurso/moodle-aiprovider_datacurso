@@ -186,6 +186,7 @@ final class devsettings_form_test extends \advanced_testcase {
         $this->assertEquals([
             ai_services_api::DEV_URL_SETTING => '',
             ai_services_api::DEV_URL_SETTING_EU => 'https://dev-eu.example.com',
+            'tokenmanagerurl' => '',
         ], devsettings_form::current_data());
     }
 
@@ -219,5 +220,45 @@ final class devsettings_form_test extends \advanced_testcase {
         $this->assertFalse(property_exists($page->settings, 'aiprovider_datacursodevservicesurl'));
         $this->assertFalse(property_exists($page->settings, 'aiprovider_datacursodevservicesurleu'));
         $this->assertFalse(property_exists($page->settings, 'aiprovider_datacursodevsettings'));
+    }
+
+    /**
+     * The token manager URL accepts the same values as the service URLs and refuses the rest.
+     */
+    public function test_token_manager_url_is_validated(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $ok = (new devsettings_form())->validation(['tokenmanagerurl' => 'https://tm.example.com'], []);
+        $bad = (new devsettings_form())->validation(['tokenmanagerurl' => 'javascript:alert(1)'], []);
+
+        $this->assertSame([], $ok);
+        $this->assertSame(['tokenmanagerurl' => get_string('devservicesurl_invalid', 'aiprovider_datacurso')], $bad);
+    }
+
+    /**
+     * The token manager URL is saved, and an empty value removes it.
+     */
+    public function test_token_manager_url_is_saved(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        devsettings_form::save((object) ['tokenmanagerurl' => ' https://tm.example.com ']);
+        $this->assertSame('https://tm.example.com', get_config('aiprovider_datacurso', 'tokenmanagerurl'));
+
+        devsettings_form::save((object) ['tokenmanagerurl' => '']);
+        $this->assertFalse(get_config('aiprovider_datacurso', 'tokenmanagerurl'));
+    }
+
+    /**
+     * The token manager URL says on the page that it is ignored without the development flag of config.php.
+     */
+    public function test_token_manager_url_says_it_needs_the_development_flag(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = (new devsettings_form())->render();
+
+        $this->assertStringContainsString(get_string('tokenmanagerurl_flagnote', 'aiprovider_datacurso'), $html);
     }
 }
