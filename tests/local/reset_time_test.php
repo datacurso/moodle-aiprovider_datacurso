@@ -34,22 +34,27 @@ final class reset_time_test extends \advanced_testcase {
         parent::setUp();
         $this->resetAfterTest();
         $this->setTimezone('UTC');
-        $this->install_spanish_language_config();
+        foreach (['es' => 'es_ES.UTF-8', 'de' => 'de_DE.UTF-8', 'fr' => 'fr_FR.UTF-8'] as $lang => $locale) {
+            $this->install_language_config($lang, $locale);
+        }
     }
 
     /**
-     * The test site has English only; the plugin ships its own Spanish strings, so the language only has to exist.
+     * The test site has English only; the plugin ships its own strings, so the language only has to exist.
+     *
+     * @param string $lang Language code.
+     * @param string $locale Locale of the language.
      */
-    private function install_spanish_language_config(): void {
+    private function install_language_config(string $lang, string $locale): void {
         global $CFG;
-        $langdir = $CFG->dataroot . '/lang/es';
+        $langdir = $CFG->dataroot . '/lang/' . $lang;
         if (!is_dir($langdir)) {
             mkdir($langdir, $CFG->directorypermissions, true);
         }
         file_put_contents(
             $langdir . '/langconfig.php',
-            "<?php\n\$string['thislanguage'] = 'Espanol';\n\$string['thislanguageint'] = 'Spanish';\n"
-            . "\$string['locale'] = 'es_ES.UTF-8';\n\n"
+            "<?php\n\$string['thislanguage'] = '{$lang}';\n\$string['thislanguageint'] = '{$lang}';\n"
+            . "\$string['locale'] = '{$locale}';\n"
         );
         get_string_manager()->reset_caches();
     }
@@ -75,6 +80,9 @@ final class reset_time_test extends \advanced_testcase {
             'es tomorrow' => ['2026-12-17 15:00', '2026-12-18 08:00', 'es', 'mañana a las 8:00 a. m.'],
             'es later' => ['2026-12-17 15:00', '2026-12-21 08:00', 'es', 'el lunes 21 de diciembre a las 8:00 a. m.'],
             'es one o clock' => ['2026-12-17 09:00', '2026-12-17 13:05', 'es', 'hoy a la 1:05 p. m.'],
+            'de later on a 24 hour clock' => ['2026-12-17 15:00', '2026-12-21 08:00', 'de', 'am Montag, 21. Dezember um 08:00'],
+            'de afternoon' => ['2026-12-17 15:00', '2026-12-17 21:03', 'de', 'heute um 21:03'],
+            'fr tomorrow' => ['2026-12-17 15:00', '2026-12-18 13:00', 'fr', 'demain à 13:00'],
             'en today' => ['2026-12-17 15:00', '2026-12-17 21:03', 'en', 'today at 9:03 PM'],
             'en tomorrow' => ['2026-12-17 15:00', '2026-12-18 08:00', 'en', 'tomorrow at 8:00 AM'],
             'en later' => ['2026-12-17 15:00', '2026-12-21 08:00', 'en', 'on Monday 21 December at 8:00 AM'],

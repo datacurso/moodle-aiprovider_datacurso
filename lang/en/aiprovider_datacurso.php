@@ -371,6 +371,7 @@ $string['resettime_dateformat'] = '%A %d %B';
 $string['resettime_later'] = 'on {$a->date} at {$a->time}';
 $string['resettime_later_one'] = 'on {$a->date} at {$a->time}';
 $string['resettime_pm'] = 'PM';
+$string['resettime_timeformat'] = '%I:%M';
 $string['resettime_today'] = 'today at {$a}';
 $string['resettime_today_one'] = 'today at {$a}';
 $string['resettime_tomorrow'] = 'tomorrow at {$a}';

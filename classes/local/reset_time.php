@@ -62,7 +62,8 @@ final class reset_time {
     private static function tell(int $resetat, int|float|string $timezone, int $now): string {
         // Moodle writes the half of the day of a 12 hour clock as AM or PM in every language, so the plugin words it.
         $half = (int) userdate($resetat, '%H', $timezone, false) < 12 ? 'resettime_am' : 'resettime_pm';
-        $time = userdate($resetat, '%I:%M', $timezone) . ' ' . get_string($half, 'aiprovider_datacurso');
+        $time = trim(userdate($resetat, get_string('resettime_timeformat', 'aiprovider_datacurso'), $timezone)
+            . ' ' . get_string($half, 'aiprovider_datacurso'));
         // A clock of one o'clock takes the singular in Spanish ("a la 1:05"), so it has its own string.
         $suffix = (int) userdate($resetat, '%I', $timezone) === 1 ? '_one' : '';
 

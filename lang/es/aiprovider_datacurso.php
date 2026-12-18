@@ -371,6 +371,7 @@ $string['resettime_dateformat'] = '%A %d de %B';
 $string['resettime_later'] = 'el {$a->date} a las {$a->time}';
 $string['resettime_later_one'] = 'el {$a->date} a la {$a->time}';
 $string['resettime_pm'] = 'p. m.';
+$string['resettime_timeformat'] = '%I:%M';
 $string['resettime_today'] = 'hoy a las {$a}';
 $string['resettime_today_one'] = 'hoy a la {$a}';
 $string['resettime_tomorrow'] = 'mañana a las {$a}';
