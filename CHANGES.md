@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+
+## [1.10.3] - 2026-12-18
+
+Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
+
+New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment; plugins that build their own limit text call it. The refusals for the usage limit, a licence over its site limit, a request counter that cannot be checked and a request that cannot be confirmed as coming from this site were rewritten in English and Spanish (always "usted" in Spanish).
+
 **Compatibility note:** This version is compatible only with **Moodle 4.5**.
 
 ### Added
