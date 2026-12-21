@@ -22,7 +22,9 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\ratelimiter;
 use aiprovider_datacurso\local\request_audit;
-use aiprovider_datacurso\local\request_limiter;
+use aiprovider_datacurso\local\request_signer;
+use aiprovider_datacurso\local\privacy_routes;
+use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 
 require_once($CFG->libdir . '/filelib.php');
@@ -61,6 +63,15 @@ class datacurso_api_base {
     /** @var int|null User the requests are made for, when the consumer plugin names one. */
     protected $auditrelateduserid = null;
 
+    /** @var string|null Service the requests declare in X-Service-Id, when the plugin names one. */
+    private ?string $serviceid = null;
+
+    /** @var string|null Request the following requests are a tool round of (X-Follow-Up-Of). */
+    private ?string $followupof = null;
+
+    /** @var array{requestid: string, serviceid: string|null}|null The last request this client sent. */
+    private ?array $lastrequest = null;
+
     /**
      * Constructor.
      *
@@ -73,6 +84,20 @@ class datacurso_api_base {
         $this->baseurl = $baseurl;
         $this->licensekey = $licensekey ?? get_config('aiprovider_datacurso', 'licensekey');
         $this->pluginidentity = new plugin_identity($callercomponent);
+    }
+
+    /**
+     * Whether a path is a privacy route, which no limit holds back (see {@see privacy_routes}).
+     *
+     * Privacy routes (see \aiprovider_datacurso\local\remote_privacy) are never held back by the request limit and
+     * never carry the credit limit headers: the service would check the credit window of the user named in the
+     * body, and a privacy request must not be refused because that user used up the limit of its service.
+     *
+     * @param string $path Endpoint path, relative to the base URL of the client.
+     * @return bool
+     */
+    public static function is_privacy_path(string $path): bool {
+        return privacy_routes::is_privacy_path($path);
     }
 
     /**
@@ -131,6 +156,59 @@ class datacurso_api_base {
     }
 
     /**
+     * Declare, in X-Service-Id, the service the requests of this client are made for.
+     *
+     * @param string|null $serviceid Service id, null to send none.
+     * @return static
+     */
+    public function set_service_id(?string $serviceid): static {
+        $this->serviceid = self::is_safe_id($serviceid) ? $serviceid : null;
+        return $this;
+    }
+
+    /**
+     * The last request this client sent, so a later round of the same flow can follow it.
+     *
+     * @return array{requestid: string, serviceid: string|null}|null Id the request carried in X-Request-Id (the jti of
+     *         its token when signed) and the service it declared; null before any request.
+     */
+    public function get_last_request(): ?array {
+        return $this->lastrequest;
+    }
+
+    /**
+     * Say that the next requests of this client are tool rounds of a flow whose first request was already counted.
+     *
+     * Each round keeps its own token and sends X-Follow-Up-Of with the id of the FIRST request and the same
+     * X-Service-Id. The services decide whether the mark is honoured: it never opens a flow for free. It must come from
+     * the server side of the plugin (its loop), never from a parameter of the browser.
+     *
+     * @param array|null $first What {@see get_last_request()} returned for the
+     *        first request of the flow; null to count the following requests again.
+     * @return static
+     */
+    public function mark_follow_up_of(?array $first): static {
+        $this->followupof = null;
+        if ($first !== null && self::is_safe_id($first['requestid'] ?? null)) {
+            $this->followupof = $first['requestid'];
+            if (self::is_safe_id($first['serviceid'] ?? null)) {
+                $this->serviceid = $first['serviceid'];
+            }
+        }
+        return $this;
+    }
+
+    /**
+     * Whether a value can travel in a header as an identifier: short, letters, digits and . _ - only.
+     *
+     * @param mixed $value Value to check.
+     * @return bool
+     */
+    private static function is_safe_id(mixed $value): bool {
+        return is_string($value) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $value) === 1;
+    }
+
+    /**
      * Name of this client in the audit log, which also decides the fields it sends.
      *
      * @return string One of the request_audit::CLIENT_* constants.
@@ -154,7 +232,8 @@ class datacurso_api_base {
      * @return request_audit
      */
     private function create_request_audit(string $method, string $path, $payload): request_audit {
-        $service = ratelimiter::resolve_service_for_path($path) ?? $this->pluginidentity->get_component() ?? 'unknown';
+        $service = ratelimiter::resolve_service_for_path($path, $this->pluginidentity->get_component())
+            ?? $this->pluginidentity->get_component() ?? 'unknown';
         $relateduserid = $this->auditrelateduserid
             ?? request_audit::related_userid(is_array($payload) ? ($payload['userid'] ?? null) : null);
 
@@ -329,7 +408,7 @@ class datacurso_api_base {
      * Send a request with every local check, header and identity field, and log it once with its outcome.
      *
      * Shared by the JSON calls (send_request) and the raw calls (request_raw), so both are built,
-     * refused, rate limited and audited the same way; only the handling of a successful body differs.
+     * refused, signed and audited the same way; only the handling of a successful body differs.
      *
      * @param string $method HTTP method (GET, POST, PUT, DELETE, UPLOAD).
      * @param string $path Relative endpoint.
@@ -347,24 +426,15 @@ class datacurso_api_base {
         // Every request is logged once with its outcome; refused means nothing left the site.
         $audit = $this->create_request_audit($method, $path, $payload);
         try {
+            $this->require_plain_path($path);
             $this->require_sendable($this->baseurl . $path);
         } catch (\moodle_exception $e) {
             $audit->refused($e);
             throw $e;
         }
 
-        // The per-user request limit is counted before anything is sent, so a refusal sends nothing. It reaches the
-        // caller as the same rate limit error the service gives when its credit limit is exceeded.
-        $resetat = request_limiter::consume_for_path($path, $this->get_limited_userid($payload));
-        if ($resetat > 0) {
-            $e = new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', userdate(
-                $resetat,
-                get_string('strftimedatetime', 'langconfig')
-            ));
-            $audit->refused($e);
-            throw $e;
-        }
-
+        // The request limit is held by the services (one counter, reserved before the generation starts): this
+        // site only sends the request, signed (see perform_request) and with the limits of the site.
         $httpstatus = 0;
         try {
             $response = $this->perform_request($method, $path, $payload, $headers, $httpstatus);
@@ -376,22 +446,6 @@ class datacurso_api_base {
         $audit->succeeded($httpstatus);
 
         return $result;
-    }
-
-    /**
-     * User whose requests the request limit counts: the numeric user a consumer plugin names in the payload, else
-     * the current user. 0 when there is none (cli, cron), which is not limited.
-     *
-     * @param mixed $payload Data for request.
-     * @return int
-     */
-    private function get_limited_userid($payload): int {
-        global $USER;
-        $named = is_array($payload) ? ($payload['userid'] ?? null) : null;
-        if (is_numeric($named) && (int) $named > 0) {
-            return (int) $named;
-        }
-        return (int) ($USER->id ?? 0);
     }
 
     /**
@@ -428,7 +482,7 @@ class datacurso_api_base {
         global $USER, $CFG;
 
         // Resolve the configured service for this path; null when the path is not mapped.
-        $serviceid = ratelimiter::resolve_service_for_path($path);
+        $serviceid = ratelimiter::resolve_service_for_path($path, $this->pluginidentity->get_component());
 
         $curl = $this->create_curl();
         $licenseheaders = ['License-Key: ' . $this->licensekey];
@@ -443,12 +497,20 @@ class datacurso_api_base {
             $path,
             is_array($payload) ? $payload : []
         );
-        $ratelimiter = new ratelimiter();
-        $baseheaders = array_merge($baseheaders, $ratelimiter->get_rate_limit_headers($serviceid, $actionkey));
+        $ratelimit = [];
+        if (!self::is_privacy_path($path)) {
+            $ratelimit = (new ratelimiter())->get_rate_limit_header_map($serviceid, $actionkey);
+            foreach ($ratelimit as $name => $value) {
+                $baseheaders[] = $name . ': ' . $value;
+            }
+        }
 
         $headers = array_merge($baseheaders, $headers);
 
-        $options = transport_policy::curl_options(transport_policy::AI_SERVICES_TIMEOUT) + [
+        // A privacy route runs inside bulk user deletions: it gives up much sooner than a generation does.
+        $options = (self::is_privacy_path($path)
+            ? transport_policy::curl_options(transport_policy::PRIVACY_TIMEOUT, transport_policy::PRIVACY_CONNECT_TIMEOUT)
+            : transport_policy::curl_options(transport_policy::AI_SERVICES_TIMEOUT)) + [
             'CURLOPT_RETURNTRANSFER' => true,
             'CURLOPT_HTTPHEADER' => $headers,
         ];
@@ -470,23 +532,55 @@ class datacurso_api_base {
         if ($this->sends_timezone($path)) {
             $defaultpayload['timezone'] = \core_date::get_user_timezone();
         }
+        if (!$this->adds_identity_fields($path)) {
+            $defaultpayload = [];
+        }
+        // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a
+        // POST; the query is the one cURL appends to a GET; the body of a PUT is JSON too; a multipart
+        // upload is not known byte for byte before cURL builds it, so it is signed as empty (the services accept that only
+        // for multipart/form-data), as is a DELETE, which sends no body.
         switch (strtoupper($method)) {
             case 'GET':
+                $query = empty($payload) ? '' : ((str_contains($url, '?') ? '&' : '?') . http_build_query($payload, '', '&'));
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('GET', $url . $query, '', $payload, $ratelimit)
+                );
                 $response = $curl->get($url, $payload, $options);
                 break;
             case 'POST':
                 $payload = array_merge($payload, $defaultpayload);
-                $response = $curl->post($url, json_encode($payload, JSON_UNESCAPED_UNICODE), $options);
+                $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_body_headers($path, $json),
+                    $this->get_signature_headers('POST', $url, $json, $payload, $ratelimit)
+                );
+                $response = $curl->post($url, $json, $options);
                 break;
             case 'PUT':
+                // Sent as JSON, like a POST, so the token signs the real bytes of the body.
                 $payload = array_merge($payload, $defaultpayload);
-                $response = $curl->put($url, $payload, $options);
+                $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('PUT', $url, $json, $payload, $ratelimit)
+                );
+                $response = $curl->put($url, $json, $options);
                 break;
             case 'DELETE':
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('DELETE', $url, '', $payload, $ratelimit)
+                );
                 $response = $curl->delete($url, $payload, $options);
                 break;
             case 'UPLOAD':
                 $payload = array_merge($payload, $defaultpayload);
+                $options['CURLOPT_HTTPHEADER'] = array_merge(
+                    $options['CURLOPT_HTTPHEADER'],
+                    $this->get_signature_headers('UPLOAD', $url, '', $payload, $ratelimit)
+                );
                 $response = $curl->post($url, $payload, $options);
                 break;
             default:
@@ -512,16 +606,27 @@ class datacurso_api_base {
         }
 
         $httpcode = $httpstatus;
+        if ($httpcode == 429) {
+            $refusal = service_refusal::from_too_many_requests($response);
+            if ($refusal !== null) {
+                throw $refusal;
+            }
+        }
+
+        if ($httpcode == 401) {
+            $refusal = service_refusal::from_unauthorized($response);
+            if ($refusal !== null) {
+                debugging('The signature of the request was not accepted', DEBUG_DEVELOPER);
+                throw $refusal;
+            }
+        }
+
         if ($httpcode == 403) {
             $decodedresponse = json_decode($response, true);
             $detail = $decodedresponse['detail'] ?? '';
-            if ($detail === 'rate_limit_exceeded') {
-                $resetat = (int)($decodedresponse['reset_at'] ?? 0);
-                $retryat = $resetat > 0
-                    ? userdate($resetat, get_string('strftimedatetime', 'langconfig'))
-                    : '';
+            if ($detail === service_refusal::REASON_CREDIT_LIMIT) {
                 debugging('Rate limit exceeded for this service', DEBUG_DEVELOPER);
-                throw new \moodle_exception('error_ratelimit_exceeded', 'aiprovider_datacurso', '', $retryat);
+                throw service_refusal::from_credit_limit($response);
             }
             if ($detail === 'tokens_not_sufficient') {
                 debugging('Not enough tokens to make this request', DEBUG_DEVELOPER);
@@ -549,6 +654,14 @@ class datacurso_api_base {
             throw $upgrade->to_exception();
         }
 
+        if ($httpcode == 503) {
+            $refusal = service_refusal::from_unavailable($response);
+            if ($refusal !== null) {
+                debugging('The request limit of the service is unavailable', DEBUG_DEVELOPER);
+                throw $refusal;
+            }
+        }
+
         if ($httpcode >= 400) {
             // Never log the body: it may contain upstream internals. Log its size instead.
             debugging("HTTP error {$httpcode} from Datacurso API (" . strlen($response) . ' bytes)', DEBUG_DEVELOPER);
@@ -556,6 +669,93 @@ class datacurso_api_base {
         }
 
         return (string) $response;
+    }
+
+    /**
+     * Refuse a path with dot segments: the URL that is really requested could be another route than the one it names,
+     * for example one that no limit holds back.
+     *
+     * @param string $path Relative endpoint.
+     * @throws \moodle_exception invalidrequestpath when the path has a `.` or `..` segment.
+     */
+    private function require_plain_path(string $path): void {
+        if (privacy_routes::has_dot_segment($path)) {
+            throw new \moodle_exception('invalidrequestpath', 'aiprovider_datacurso');
+        }
+    }
+
+    /**
+     * Whether the site, user, language and timezone fields are added to the body of a request to a path.
+     *
+     * True for every route. A client whose body is signed byte for byte, and fixed by its contract, turns it off.
+     *
+     * @param string $path Relative endpoint.
+     * @return bool
+     */
+    protected function adds_identity_fields(string $path): bool {
+        return true;
+    }
+
+    /**
+     * Whether the requests to a path carry the signature of the site (`X-Datacurso-Token`).
+     *
+     * True for every route. The registration of the site configuration is signed with its own HMAC and turns it off.
+     *
+     * @param string $path Path of the URL called, with the prefix of the base URL when it has one.
+     * @return bool
+     */
+    protected function signs_requests(string $path): bool {
+        return true;
+    }
+
+    /**
+     * Header lines that identify and sign a request (see {@see request_signer}).
+     *
+     * @param string $method HTTP method, UPLOAD for a multipart upload (sent as POST).
+     * @param string $url Absolute URL that is called, with the query string cURL appends.
+     * @param string $body Exact bytes of the body that is sent, empty when none is known.
+     * @param mixed $payload Data of the request, read only for the user it names.
+     * @param array $ratelimit Credit limit headers sent with the request, name => value.
+     * @return string[] Header lines.
+     */
+    private function get_signature_headers(string $method, string $url, string $body, $payload, array $ratelimit): array {
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        $query = parse_url($url, PHP_URL_QUERY);
+        $headers = request_signer::headers(
+            (string) $this->licensekey,
+            $this->pluginidentity->get_component() ?? 'aiprovider_datacurso',
+            $method === 'UPLOAD' ? 'POST' : $method,
+            $path . ($query ? '?' . $query : ''),
+            $body,
+            is_array($payload) ? (string) ($payload['userid'] ?? '') : '',
+            $ratelimit
+        );
+        if (!$this->signs_requests($path)) {
+            unset($headers[request_signer::HEADER_TOKEN]);
+        }
+        $this->lastrequest = ['requestid' => $headers[request_signer::HEADER_REQUEST_ID], 'serviceid' => $this->serviceid];
+        if ($this->serviceid !== null) {
+            $headers['X-Service-Id'] = $this->serviceid;
+        }
+        if ($this->followupof !== null) {
+            $headers['X-Follow-Up-Of'] = $this->followupof;
+        }
+        $lines = [];
+        foreach ($headers as $name => $value) {
+            $lines[] = $name . ': ' . $value;
+        }
+        return $lines;
+    }
+
+    /**
+     * Headers that depend on the exact body of a POST request, such as its signature.
+     *
+     * @param string $path Relative endpoint.
+     * @param string $body Exact bytes of the body that is sent.
+     * @return string[] Header lines, none by default.
+     */
+    protected function get_body_headers(string $path, string $body): array {
+        return [];
     }
 
     /**

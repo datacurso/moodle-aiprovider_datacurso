@@ -106,8 +106,12 @@ final class privacy_reqlimit_test extends provider_testcase {
         provider::get_users_in_context($userlist);
         $this->assertSame([(int) $this->user->id], array_map('intval', $userlist->get_userids()));
 
+        // Another user never gets this user's context (they get only their own, for the pseudonym).
         $stranger = $this->getDataGenerator()->create_user();
-        $this->assertEmpty(provider::get_contexts_for_userid((int) $stranger->id)->get_contextids());
+        $this->assertNotContains(
+            (int) \context_user::instance($this->user->id)->id,
+            array_map('intval', provider::get_contexts_for_userid((int) $stranger->id)->get_contextids())
+        );
     }
 
     /**

@@ -34,6 +34,9 @@ final class outbound_privacy {
     /** @var string Cache area holding the pseudonym to user id map. */
     private const CACHE_AREA = 'pseudonyms';
 
+    /** @var int Seconds to wait for the lock that protects the creation of the pseudonym secret. */
+    private const SECRET_LOCK_TIMEOUT = 10;
+
     /**
      * Per-process reverse map (token => user id), built at most once per PHP process.
      *
@@ -57,12 +60,14 @@ final class outbound_privacy {
      *
      * Frozen contract: the secret is generated once per site (32 random bytes, stored as 64 hex
      * characters in the plugin configuration) at install or upgrade, lazily on first use only as
-     * a fallback, and must never be regenerated or transmitted. The remote services keep every per-user counter and
+     * a fallback (under a Moodle lock, read again once the lock is held, so two first requests never create two
+     * secrets), and must never be regenerated or transmitted. The remote services keep every per-user counter and
      * rate-limit window under the tokens it produces, and the reverse lookup of the consumption history depends on it.
      * It is deliberately NOT the site UUID sent to the services as `site_id`: a key known to the
      * recipient would make the tokens reversible by enumerating user ids.
      *
      * @return string 64-character lowercase hexadecimal secret.
+     * @throws \moodle_exception locktimeout when the lock cannot be obtained; no secret is created then.
      */
     public static function get_pseudonym_secret(): string {
         $secret = get_config('aiprovider_datacurso', 'pseudonym_secret');
@@ -70,9 +75,22 @@ final class outbound_privacy {
             return (string) $secret;
         }
 
-        $secret = bin2hex(random_bytes(32));
-        set_config('pseudonym_secret', $secret, 'aiprovider_datacurso');
-        return $secret;
+        $lock = \core\lock\lock_config::get_lock_factory('aiprovider_datacurso')
+            ->get_lock('pseudonym_secret', self::SECRET_LOCK_TIMEOUT);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout');
+        }
+        try {
+            // Read again once the lock is held: another request may have created it while this one waited.
+            $secret = get_config('aiprovider_datacurso', 'pseudonym_secret');
+            if (empty($secret)) {
+                $secret = bin2hex(random_bytes(32));
+                set_config('pseudonym_secret', $secret, 'aiprovider_datacurso');
+            }
+            return (string) $secret;
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -89,6 +107,35 @@ final class outbound_privacy {
      */
     public static function pseudonymise_userid(int|string $userid): string {
         return substr(hash_hmac('sha256', (string) $userid, self::get_pseudonym_secret()), 0, 32);
+    }
+
+    /**
+     * Whether the site already has its pseudonym secret.
+     *
+     * Read-only: unlike {@see get_pseudonym_secret()} it never generates the secret. A site without
+     * one has never sent a pseudonym to the services.
+     *
+     * @return bool
+     */
+    public static function has_pseudonym_secret(): bool {
+        return !empty(get_config('aiprovider_datacurso', 'pseudonym_secret'));
+    }
+
+    /**
+     * The pseudonym the remote services know a user by, for privacy requests to Datacurso.
+     *
+     * Computed from the id alone, so it works for a deleted user or an id with no user record left.
+     * Returns null, without generating the secret, when the site has no secret yet: then no request
+     * ever carried a pseudonym and the services hold nothing under one.
+     *
+     * @param int $userid Moodle user id.
+     * @return string|null 32-character lowercase hexadecimal token, or null when the site has no secret.
+     */
+    public static function get_existing_pseudonym(int $userid): ?string {
+        if (!self::has_pseudonym_secret()) {
+            return null;
+        }
+        return self::pseudonymise_userid($userid);
     }
 
     /**
