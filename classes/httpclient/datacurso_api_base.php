@@ -183,7 +183,7 @@ class datacurso_api_base {
      * X-Service-Id. The services decide whether the mark is honoured: it never opens a flow for free. It must come from
      * the server side of the plugin (its loop), never from a parameter of the browser.
      *
-     * @param array{requestid: string, serviceid: string|null}|null $first What {@see get_last_request()} returned for the
+     * @param array|null $first What {@see get_last_request()} returned for the
      *        first request of the flow; null to count the following requests again.
      * @return static
      */
@@ -715,7 +715,7 @@ class datacurso_api_base {
      * @param string $url Absolute URL that is called, with the query string cURL appends.
      * @param string $body Exact bytes of the body that is sent, empty when none is known.
      * @param mixed $payload Data of the request, read only for the user it names.
-     * @param array<string, string> $ratelimit Credit limit headers sent with the request, name => value.
+     * @param array $ratelimit Credit limit headers sent with the request, name => value.
      * @return string[] Header lines.
      */
     private function get_signature_headers(string $method, string $url, string $body, $payload, array $ratelimit): array {

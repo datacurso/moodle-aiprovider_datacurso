@@ -57,7 +57,7 @@ final class request_signer {
      * @param string $path Path of the URL called, with the query string when there is one.
      * @param string $body Exact bytes of the body that is sent, empty when there is none.
      * @param string $sub User as it travels in the body (the pseudonym), empty when there is none.
-     * @param array<string, string> $ratelimit Credit limit headers actually sent (`X-RateLimit-*`), name => value.
+     * @param array $ratelimit Credit limit headers actually sent (`X-RateLimit-*`), name => value.
      * @param int|null $now Current time, for tests.
      * @return array<string, string> Header name => value: `X-Request-Id` always, `X-Datacurso-Token` when the site
      *         has a signing secret.
@@ -145,7 +145,7 @@ final class request_signer {
     /**
      * Hash of the credit limit headers, in the order and form of the contract.
      *
-     * @param array<string, string> $ratelimit Credit limit headers actually sent, name => value.
+     * @param array $ratelimit Credit limit headers actually sent, name => value.
      * @return string SHA-256 in hexadecimal of `enable|limit|window|maxperaction`, or an empty string when none is sent.
      */
     private static function limit_hash(array $ratelimit): string {
