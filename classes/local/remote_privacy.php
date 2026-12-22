@@ -58,7 +58,8 @@ use aiprovider_datacurso\task\erase_remote_privacy_task;
  *    the pseudonym to quote to Datacurso support.
  *
  * Services without a token manager route answer 404 or 405: both stores then report STATUS_UNSUPPORTED. An
- * erasure that leaves a store failed or skipped is retried by {@see erase_remote_privacy_task}.
+ * erasure that leaves a store failed or skipped, or a course service store with files still on disk
+ * (files_failed above 0), is retried by {@see erase_remote_privacy_task} and is never confirmed meanwhile.
  *
  * The user is identified by the pseudonym of {@see outbound_privacy}, computed read-only: when the site has no
  * pseudonym secret it never sent a pseudonym, every store reports STATUS_NOTHING and the secret is not created.
@@ -166,7 +167,7 @@ class remote_privacy {
     }
 
     /**
-     * Erase what the Datacurso services keep about a user. The stores left failed or skipped are retried later.
+     * Erase what the Datacurso services keep about a user. The stores left unhandled are retried later.
      *
      * @param int $userid Moodle user id; the user record may already be deleted.
      * @return remote_privacy_result Outcome per store.

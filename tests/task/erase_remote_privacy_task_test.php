@@ -278,6 +278,38 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
     }
 
     /**
+     * The same erasure is sent again while the course service still holds files, until it reports none left.
+     */
+    public function test_files_left_on_disk_are_retried_until_none_is_left(): void {
+        $course = new fake_curl();
+        \core\di::set(remote_privacy::class, new remote_privacy(
+            fn() => new fake_transport_client($course, 'aiprovider_datacurso'),
+            fn() => new fake_transport_client($this->curl)
+        ));
+        $task = $this->make_task(erase_remote_privacy_task::ATTEMPTS);
+        $data = $task->get_custom_data();
+        $data->stores = [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN];
+        $task->set_custom_data($data);
+        $empty = '{"status":"exported","data":{"requests":[],"token_usage":[],"threads":[]}}';
+        $course->enqueue('{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[],"files_failed":2}');
+        $course->enqueue($empty);
+
+        try {
+            $task->execute();
+            $this->fail('Files are left on disk: the task must be retried.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('remoteprivacypending', $e->errorcode);
+        }
+        $this->assertSame([remote_privacy::STORE_COURSE_SERVICE_COURSEGEN], $task->get_custom_data()->stores);
+
+        $course->enqueue('{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[],"files_failed":0}');
+        $course->enqueue($empty);
+        $task->execute();
+
+        $this->assertSame($course->calls[0]['params'], $course->calls[2]['params'], 'The same erasure is sent again.');
+    }
+
+    /**
      * The status check counts the pending erasures.
      */
     public function test_the_status_check_counts_the_pending_erasures(): void {

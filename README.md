@@ -421,7 +421,8 @@ the secret is not created), when the provider is disabled or when there is no li
 do not check the credit limit of the user on them. The AI services still check the license before the purge: a license without
 balance or with an inactive subscription is refused there, and the store then reports `failed`.
 
-**Retry.** When a store of an erasure ends `failed` or `skipped`, the adhoc task
+**Retry.** When a store of an erasure ends `failed` or `skipped`, or a course service store still holds files of the
+user (`files_failed` above 0), the adhoc task
 `\aiprovider_datacurso\task\erase_remote_privacy_task` is queued with the pseudonym, the Moodle user id, the pending
 stores and the account flag, and Moodle retries it with an increasing delay, up to 18 attempts (a little over seven days).
 Site administrators are notified when the erasure is given up. After the last one the

@@ -22,7 +22,8 @@
   as the generation requests of Course Creator AI and Smart Rules AI do; without one the public service is used, as
   before. Backed by `ai_course_api_test`.
 - The course service counts of files removed are reported, and files it could not remove (`files_failed`) leave the
-  erasure unconfirmed. Backed by `remote_privacy_test`.
+  erasure unconfirmed and pending: the same erasure is sent again by the retry task until no file is left. Backed by
+  `remote_privacy_test` and `erase_remote_privacy_task_test`.
 
 ### Changed
 - **The site URL and the timezone only travel where they are used (`AIP-PRIV-001-R1`)**

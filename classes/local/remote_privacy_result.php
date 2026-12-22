@@ -121,15 +121,30 @@ final class remote_privacy_result {
     }
 
     /**
-     * The stores whose request failed or was not sent, which are worth retrying.
+     * The stores worth retrying: the request failed or was not sent, or the store still holds files of the user.
+     *
+     * The course service remembers the files it could not delete, and sending the same erasure again retries them.
      *
      * @return string[] Store names.
      */
     public function get_unhandled_stores(): array {
         return array_keys(array_filter(
             $this->stores,
-            static fn(array $item): bool => in_array($item['status'], [self::STATUS_FAILED, self::STATUS_SKIPPED], true)
+            static fn(array $item): bool => self::is_unhandled($item)
         ));
+    }
+
+    /**
+     * Whether the erasure or export of one store is still to be done.
+     *
+     * @param array $item Outcome of the store.
+     * @return bool
+     */
+    private static function is_unhandled(array $item): bool {
+        if (in_array($item['status'], [self::STATUS_FAILED, self::STATUS_SKIPPED], true)) {
+            return true;
+        }
+        return ($item['detail']['files_failed'] ?? 0) > 0;
     }
 
     /**
@@ -141,7 +156,7 @@ final class remote_privacy_result {
      */
     public function has_failures(): bool {
         foreach ($this->stores as $item) {
-            if (in_array($item['status'], [self::STATUS_FAILED, self::STATUS_SKIPPED], true)) {
+            if (self::is_unhandled($item)) {
                 return true;
             }
             if ($item['confirmation'] === self::CONFIRMATION_UNCONFIRMED) {

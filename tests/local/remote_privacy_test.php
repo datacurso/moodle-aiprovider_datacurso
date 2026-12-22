@@ -928,4 +928,24 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertCount(6, $this->coursecurl->calls);
         $this->assertCount(3, $this->calls_to('/chat/sessions/purge'));
     }
+
+    /**
+     * Files the course service could not delete leave the store pending, also on a retry that finds no thread left.
+     */
+    public function test_files_left_on_disk_keep_the_course_store_pending(): void {
+        $left = '{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[],"files_failed":1}';
+        $this->coursecurl->enqueue($left);
+        $this->coursecurl->enqueue(self::exported());
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN],
+            false
+        );
+
+        $this->assertSame([remote_privacy::STORE_COURSE_SERVICE_COURSEGEN], $result->get_unhandled_stores());
+        $this->assertTrue($result->has_failures());
+        $item = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
+        $this->assertSame(remote_privacy_result::CONFIRMATION_UNCONFIRMED, $item['confirmation']);
+    }
 }
