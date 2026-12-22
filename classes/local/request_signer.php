@@ -26,7 +26,8 @@ use Firebase\JWT\JWT;
  * {@see site_config_secret}), taken as the UTF-8 text it is stored in. It binds the request to the site, the license,
  * the user, the plugin, the method, the path, the exact bytes of the body, the credit limit headers and the headers
  * `X-Service-Id` and `X-Follow-Up-Of` (claims `svc` and `fu`, empty when the header is not sent; `ver` 2 says the token
- * signs them), and it lives 60 seconds. The services forward it to the token manager, which verifies it with the same secret; the secret itself
+ * signs them), and it lives 60 seconds. The services
+ * forward it to the token manager, which verifies it with the same secret; the secret itself
  * never leaves the site and is never put in a claim, a header or a message.
  *
  * Every request also carries `X-Request-Id`: the `jti` of the token, so a retry of the same request is not counted
@@ -162,11 +163,26 @@ final class request_signer {
         }
         $query = parse_url($url, PHP_URL_QUERY);
         $path = (string) parse_url($url, PHP_URL_PATH) . ($query ? '?' . $query : '');
+        if ($serviceid !== null) {
+            $serviceid = self::header_identifier($serviceid);
+        }
+        $followupof = self::header_identifier($followupof);
         $signedservice = $serviceid;
         if ($signedservice === null) {
             $signedservice = self::self_declared_service($component);
         }
-        $signed = self::headers($licensekey, $component, $method, $path, $body, $sub, $ratelimit, null, $signedservice, $followupof);
+        $signed = self::headers(
+            $licensekey,
+            $component,
+            $method,
+            $path,
+            $body,
+            $sub,
+            $ratelimit,
+            null,
+            $signedservice,
+            $followupof
+        );
         // Only the values named by the caller are added: the ones it sends itself must not travel twice.
         $declared = array_filter([self::HEADER_SERVICE_ID => (string) $serviceid, self::HEADER_FOLLOW_UP => $followupof]);
         $signed = array_merge($signed, $declared);
@@ -176,6 +192,19 @@ final class request_signer {
             $lines[] = $name . ': ' . $value;
         }
         return array_merge($lines, (new \aiprovider_datacurso\httpclient\plugin_identity($component))->get_headers());
+    }
+
+    /**
+     * A value that can travel in a header as an identifier: short, letters, digits and . _ - only; else empty.
+     *
+     * @param string $value Value a plugin passed.
+     * @return string
+     */
+    private static function header_identifier(string $value): string {
+        if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $value) !== 1) {
+            return '';
+        }
+        return $value;
     }
 
     /**

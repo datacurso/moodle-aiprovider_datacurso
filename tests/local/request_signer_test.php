@@ -317,4 +317,26 @@ final class request_signer_test extends \advanced_testcase {
         $this->assertSame('local_jedomi', $byname['X-Service-Id']);
         $this->assertSame('abc-123', $byname['X-Follow-Up-Of']);
     }
+
+    /**
+     * A value that could break out of its header line is neither sent nor signed.
+     */
+    public function test_header_lines_drop_a_value_that_is_not_an_identifier(): void {
+        [$claims, $byname] = $this->claims_of_lines(request_signer::header_lines(
+            self::LICENSE,
+            'local_jedomi',
+            'POST',
+            'https://a.test/x',
+            '{}',
+            '',
+            [],
+            "local_jedomi\r\nX-Injected: 1",
+            str_repeat('a', 65)
+        ));
+
+        $this->assertSame('', $claims['svc']);
+        $this->assertSame('', $claims['fu']);
+        $this->assertArrayNotHasKey('X-Service-Id', $byname);
+        $this->assertArrayNotHasKey('X-Follow-Up-Of', $byname);
+    }
 }

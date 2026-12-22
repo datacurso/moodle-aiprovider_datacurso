@@ -22,7 +22,8 @@ namespace aiprovider_datacurso\local;
  * The limit is ON by default (MindFree report 5, option "enable a limit by default with a documented value"): a
  * counter that has never been stored uses the value of this map, and nothing errors because nothing was configured.
  * An explicit choice of the administrator is kept: stored values replace the defaults one by one. A stored "off" is
- * registered with the services, which then apply their own default: it does not remove the limit. The values below are the ones documented in the README.
+ * registered with the services, which then apply their own default: it does not remove the limit.
+ * The values below are the ones documented in the README.
  *
  * A counter is identified by an id. Most services have a single counter whose id is the component of the service
  * (for example `local_socialcert`); the few services with flows of very different cost have one extra counter whose

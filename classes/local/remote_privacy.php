@@ -43,7 +43,8 @@ use aiprovider_datacurso\task\erase_remote_privacy_task;
  *  - STORE_COURSE_SERVICE_COURSEGEN and STORE_COURSE_SERVICE_SMARTRULES: the course service keeps the
  *    generation requests per site, pseudonym and plugin. Erase is POST /privacy/erase and export is
  *    POST /privacy/export, both with scope "user", once per plugin. The service runs them only with a
- *    valid signature of the site and only reaches data created with the license key of the request. An erasure is confirmed by a follow-up export that must be empty.
+ *    valid signature of the site and only reaches data created with the license key of the request.
+ *    An erasure is confirmed by a follow-up export that must be empty.
  *  - STORE_AI_SERVICES_CHAT: the AI services keep the AI tutor chat sessions. Erase is
  *    POST /chat/sessions/purge for the user on this site, confirmed by a second purge that must find no
  *    session. Export is POST /chat/sessions/export for the same user and site. Services without that route

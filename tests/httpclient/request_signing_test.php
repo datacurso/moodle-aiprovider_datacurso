@@ -178,7 +178,21 @@ final class request_signing_test extends \advanced_testcase {
             $this->assertSame((string) $this->header_of($lines, 'X-Service-Id'), $claims['svc']);
             $this->assertSame((string) $this->header_of($lines, 'X-Follow-Up-Of'), $claims['fu']);
         }
-        $this->assertSame($first['requestid'], $this->header_of($curl->calls[2]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of'));
+        $followup = $this->header_of($curl->calls[2]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of');
+        $this->assertSame($first['requestid'], $followup);
+    }
+
+    /**
+     * A value ending in a line break would split the headers: it is not sent.
+     */
+    public function test_a_service_id_with_a_trailing_line_break_is_not_sent(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_jedomi');
+
+        $client->set_service_id("local_jedomi\n")->request('POST', '/provider/chat/completions', []);
+
+        $this->assertNull($this->header_of($curl->calls[0]['options']['CURLOPT_HTTPHEADER'], 'X-Service-Id'));
     }
 
     /**
