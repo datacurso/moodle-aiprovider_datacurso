@@ -259,6 +259,12 @@ reached first blocks the request:
   (`errorcode` 403 and the text with the retry time). Moodle 4.5 shows its own generic error in the editor and the course
   assistant and ignores that text; the provider cannot change that.
 
+  **Signed headers (signature version 2).** The token in `X-Datacurso-Token` carries `ver` 2 and signs the exact values
+  of `X-Service-Id` (claim `svc`) and `X-Follow-Up-Of` (claim `fu`), empty when the header is not sent. A value that
+  differs from the signed one is refused. A plugin with its own HTTP client passes them to
+  `request_signer::header_lines()`, which returns both header lines; for `local_dttutor`, which adds `X-Service-Id`
+  itself, that value is signed without passing it.
+
   **For plugin developers.** A refusal is a `\aiprovider_datacurso\local\request_limit_exceeded` exception (a
   `moodle_exception` with the error code `error_ratelimit_exceeded`), raised before anything is sent; its `resetat`
   property is the moment (unix time) the user may try again. A plugin whose flow needs several requests marks the ones

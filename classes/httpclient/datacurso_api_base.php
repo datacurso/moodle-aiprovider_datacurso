@@ -752,17 +752,20 @@ class datacurso_api_base {
             $path . ($query ? '?' . $query : ''),
             $body,
             is_array($payload) ? (string) ($payload['userid'] ?? '') : '',
-            $ratelimit
+            $ratelimit,
+            null,
+            (string) $this->serviceid,
+            (string) $this->followupof
         );
         if (!$this->signs_requests($path)) {
             unset($headers[request_signer::HEADER_TOKEN]);
         }
         $this->lastrequest = ['requestid' => $headers[request_signer::HEADER_REQUEST_ID], 'serviceid' => $this->serviceid];
         if ($this->serviceid !== null) {
-            $headers['X-Service-Id'] = $this->serviceid;
+            $headers[request_signer::HEADER_SERVICE_ID] = $this->serviceid;
         }
         if ($this->followupof !== null) {
-            $headers['X-Follow-Up-Of'] = $this->followupof;
+            $headers[request_signer::HEADER_FOLLOW_UP] = $this->followupof;
         }
         $lines = [];
         foreach ($headers as $name => $value) {

@@ -17,6 +17,11 @@
   which every privacy request of the provider carries. A refusal (401) on a site that has not registered its signing
   secret is recorded as `sitenotregistered`; it, and an unavailable license check (503), stay pending and are retried.
   Backed by `remote_privacy_test`.
+- **The token signs the counter and follow-up headers (signature version 2)**
+  Every token carries `ver` 2, `svc` and `fu`: the exact values sent in `X-Service-Id` and `X-Follow-Up-Of`, empty when
+  the header is not sent. The services count the messages of the AI tutor on their own counter and honour a follow-up
+  only when they are signed. `header_lines()` signs `local_dttutor` as the service the AI tutor declares, and takes both
+  values for other plugins. Backed by `request_signer_test` and `request_signing_test`.
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
   New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
   through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`
