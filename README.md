@@ -378,9 +378,10 @@ manager (`POST /site-config`) in a way it can verify:
 
 ### What the services receive about the site and the user
 
-The requests of the AI services and course service clients carry `site_id`, `site_url`, `userid` and `lang`. The course
-service also receives the user's `timezone`; the AI services receive it only on the CV and job matching routes, which use
-it.
+The requests of the AI services and course service clients carry `site_id`, `userid` and `lang`. The course service
+also receives `site_url` and the user's `timezone` on its generation routes; the AI services receive neither, and no
+privacy route does. The text and image processors identify the site with `X-Site-Id` only. The site URL still reaches
+the token manager with the configuration of the site.
 
 ### How the user pseudonym is computed
 
@@ -467,8 +468,8 @@ $incomplete = $result->has_failures(); // A store failed, was skipped or is unco
 
 The other routes of the AI services do not store the data they receive.
 
-Smart Rules AI (`local_coursedynamicrules`) requests leave out the site URL and the timezone; every other component
-sends them as before.
+Smart Rules AI (`local_coursedynamicrules`) requests leave out the site URL and the timezone too; which other
+requests carry them is described under "What the services receive about the site and the user".
 
 The pseudonym of a user is deterministic and the site secret is never rotated, so the site can always recompute it,
 even after the user is deleted, and give Datacurso the exact value for a manual erasure or export request. There are

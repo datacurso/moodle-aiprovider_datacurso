@@ -107,14 +107,14 @@ final class process_site_headers_test extends \advanced_testcase {
     }
 
     /**
-     * Every processor tells the service which site makes the request, in the headers the plugins service reads for
-     * calls whose body does not carry it (and never inside the body, which is forwarded to the model).
+     * Every processor tells the service which site makes the request by its id, in the header the plugins service reads
+     * for calls whose body does not carry it (and never inside the body, which is forwarded to the model). The site URL
+     * is not sent.
      *
      * @dataProvider actions_provider
      * @param string $name Which action.
      */
     public function test_the_request_carries_the_site_headers(string $name): void {
-        global $CFG;
         $body = '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}';
         if ($name === 'image') {
             $body = '{"data":[]}';
@@ -126,7 +126,7 @@ final class process_site_headers_test extends \advanced_testcase {
 
         $this->assertNotNull($this->captured);
         $this->assertSame(datacurso_api_base::get_site_uuid(), $this->captured->getHeaderLine('X-Site-Id'));
-        $this->assertSame($CFG->wwwroot, $this->captured->getHeaderLine('X-Site-Url'));
+        $this->assertFalse($this->captured->hasHeader('X-Site-Url'));
         $body = json_decode((string) $this->captured->getBody(), true);
         $this->assertArrayNotHasKey('site_url', $body);
     }

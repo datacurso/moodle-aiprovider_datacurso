@@ -103,12 +103,13 @@ final class privacy_provider_test extends provider_testcase {
         $locations = $this->get_items_by_type(external_location::class);
         $fields = array_keys($locations['datacurso_ai_services']->get_privacy_fields());
 
-        $expectedfields = ['prompt', 'messages', 'model', 'n', 'size', 'userid', 'site_id', 'site_url', 'timezone',
+        $expectedfields = ['prompt', 'messages', 'model', 'n', 'size', 'userid', 'site_id', 'site_url',
             'lang', 'file', 'licensekey', 'ratelimit'];
         foreach ($expectedfields as $expected) {
             $this->assertContains($expected, $fields, "Field {$expected} must be declared");
         }
         $this->assertNotContains('numberimages', $fields, 'The request field is n, not numberimages');
+        $this->assertNotContains('timezone', $fields, 'The timezone is never sent to the AI services');
     }
 
     /**

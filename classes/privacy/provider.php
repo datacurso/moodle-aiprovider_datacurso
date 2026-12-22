@@ -53,7 +53,6 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'userid' => 'privacy:metadata:datacurso_ai_services:userid',
             'site_id' => 'privacy:metadata:datacurso_ai_services:site_id',
             'site_url' => 'privacy:metadata:datacurso_ai_services:site_url',
-            'timezone' => 'privacy:metadata:datacurso_ai_services:timezone',
             'lang' => 'privacy:metadata:datacurso_ai_services:lang',
             'file' => 'privacy:metadata:datacurso_ai_services:file',
             'licensekey' => 'privacy:metadata:datacurso_ai_services:licensekey',

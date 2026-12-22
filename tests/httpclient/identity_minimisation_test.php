@@ -23,10 +23,10 @@ require_once(__DIR__ . '/../fixtures/fake_curl.php');
 use aiprovider_datacurso\local\license_region;
 
 /**
- * The timezone of the user only reaches the services that use it.
+ * The site URL and the timezone of the user only reach the services that use them.
  *
- * AIP-PRIV-001-R1: the AI services read the timezone only on their CV and job matching routes,
- * while the course service uses it on every route.
+ * AIP-PRIV-001-R1: no route of the AI services uses either one, the course service uses both when it generates
+ * content, and no privacy route needs them.
  *
  * @package    aiprovider_datacurso
  * @category   test
@@ -34,7 +34,7 @@ use aiprovider_datacurso\local\license_region;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \aiprovider_datacurso\httpclient\datacurso_api_base
  */
-final class timezone_minimisation_test extends \advanced_testcase {
+final class identity_minimisation_test extends \advanced_testcase {
     #[\Override]
     protected function setUp(): void {
         parent::setUp();
@@ -113,7 +113,7 @@ final class timezone_minimisation_test extends \advanced_testcase {
     }
 
     /**
-     * Routes of the AI services that do not read the timezone.
+     * Routes of the AI services.
      *
      * @return array
      */
@@ -123,35 +123,37 @@ final class timezone_minimisation_test extends \advanced_testcase {
             'assign' => ['/assign/review'],
             'jedomi' => ['/jedomi/v1/chat/completions'],
             'tutor' => ['/chat/message'],
-            'prefix only as a substring' => ['/forum/cv/reply'],
+            'cv' => ['/cv/analyse'],
+            'job matching' => ['/jobmatch/score'],
+            'chat purge' => ['/chat/sessions/purge'],
         ];
     }
 
     /**
-     * A POST to an AI services route that does not use it carries no timezone, and keeps the other fields.
+     * A POST to the AI services carries neither field, even when the plugin put them in its body.
      *
      * @dataProvider ai_services_path_provider
      * @param string $path Route of the AI services.
      */
-    public function test_ai_services_request_omits_timezone(string $path): void {
-        global $CFG;
+    public function test_ai_services_request_omits_site_url_and_timezone(string $path): void {
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
 
-        $this->make_services_client($curl)->request('POST', $path, ['prompt' => 'hello']);
+        $this->make_services_client($curl)->request('POST', $path, [
+            'prompt' => 'hello',
+            'site_url' => 'https://campus.example.com',
+            'timezone' => 'America/Bogota',
+        ]);
 
         $body = $this->posted_body($curl);
-        $this->assertArrayNotHasKey('timezone', $body);
-        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertSame(['prompt', 'site_id', 'userid', 'lang'], array_keys($body));
         $this->assertSame(datacurso_api_base::get_site_uuid(), $body['site_id']);
-        $this->assertArrayHasKey('userid', $body);
-        $this->assertArrayHasKey('lang', $body);
     }
 
     /**
-     * An upload to the AI services carries no timezone either.
+     * An upload to the AI services carries neither field either.
      */
-    public function test_ai_services_upload_omits_timezone(): void {
+    public function test_ai_services_upload_omits_site_url_and_timezone(): void {
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
         $file = get_file_storage()->create_file_from_string([
@@ -166,45 +168,34 @@ final class timezone_minimisation_test extends \advanced_testcase {
         $this->make_services_client($curl)->upload_file('/forum/upload', $file);
 
         $this->assertArrayNotHasKey('timezone', $curl->calls[0]['params']);
-        $this->assertArrayHasKey('site_url', $curl->calls[0]['params']);
+        $this->assertArrayNotHasKey('site_url', $curl->calls[0]['params']);
+        $this->assertArrayHasKey('site_id', $curl->calls[0]['params']);
     }
 
     /**
-     * Routes of the AI services that read the timezone.
-     *
-     * @return array
+     * The generation requests of the course service keep both fields.
      */
-    public static function timezone_path_provider(): array {
-        return [
-            'cv' => ['/cv/analyse'],
-            'job matching' => ['/jobmatch/score'],
-        ];
-    }
-
-    /**
-     * The CV and job matching routes of the AI services keep receiving the timezone.
-     *
-     * @dataProvider timezone_path_provider
-     * @param string $path Route of the AI services.
-     */
-    public function test_cv_and_jobmatch_routes_keep_timezone(string $path): void {
-        $curl = new fake_curl();
-        $curl->enqueue('{"ok": true}');
-
-        $this->make_services_client($curl)->request('POST', $path, []);
-
-        $this->assertSame('America/Bogota', $this->posted_body($curl)['timezone']);
-    }
-
-    /**
-     * The course service keeps receiving the timezone.
-     */
-    public function test_course_client_keeps_timezone(): void {
+    public function test_course_client_keeps_site_url_and_timezone(): void {
+        global $CFG;
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
 
         $this->make_course_client($curl)->request('POST', '/course/execute', []);
 
-        $this->assertSame('America/Bogota', $this->posted_body($curl)['timezone']);
+        $body = $this->posted_body($curl);
+        $this->assertSame('America/Bogota', $body['timezone']);
+        $this->assertSame($CFG->wwwroot, $body['site_url']);
+    }
+
+    /**
+     * The privacy routes of the course service carry neither field.
+     */
+    public function test_course_privacy_request_omits_site_url_and_timezone(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok": true}');
+
+        $this->make_course_client($curl)->request('POST', '/privacy/erase', ['userid' => str_repeat('a', 32)]);
+
+        $this->assertSame(['userid', 'site_id', 'lang'], array_keys($this->posted_body($curl)));
     }
 }

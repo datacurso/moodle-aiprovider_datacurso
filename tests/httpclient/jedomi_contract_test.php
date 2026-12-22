@@ -149,7 +149,7 @@ final class jedomi_contract_test extends \advanced_testcase {
         $this->assertSame('en', $body['lang']);
         // The AI services do not read the timezone on this route, so it is not sent.
         $this->assertArrayNotHasKey('timezone', $body);
-        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertArrayNotHasKey('site_url', $body);
     }
 
     /**

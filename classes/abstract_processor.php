@@ -231,17 +231,14 @@ abstract class abstract_processor extends process_base {
     /**
      * Headers that tell the service which site makes the request.
      *
-     * The text and image routes forward their body to the model, so the site travels in headers, which the plugins
-     * service reads (`X-Site-Id` and `X-Site-Url`) to find the limits the site registered.
+     * The text and image routes forward their body to the model, so the site travels in a header, which the plugins
+     * service reads (`X-Site-Id`) to find what the site registered. The site URL is not sent: the registered
+     * configuration already holds it.
      *
      * @return array<string, string>
      */
     private function get_site_headers(): array {
-        global $CFG;
-        return [
-            'X-Site-Id' => datacurso_api_base::get_site_uuid(),
-            'X-Site-Url' => $CFG->wwwroot,
-        ];
+        return ['X-Site-Id' => datacurso_api_base::get_site_uuid()];
     }
 
     /**

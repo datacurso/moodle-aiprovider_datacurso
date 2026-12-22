@@ -39,13 +39,14 @@ require_once($CFG->libdir . '/filelib.php');
  */
 class datacurso_api_base {
     /**
-     * Path prefixes on which each client sends the user's timezone; a client not listed sends it on every path.
+     * Identity fields each client never sends; a client not listed leaves it to the component list below.
      *
-     * The AI services read the timezone only on their CV and job matching routes, so their other
-     * requests leave it out. The course service uses it on every route.
+     * No route of the AI services needs the site URL or a timezone: none of their schemas asks for them, no answer
+     * depends on the timezone, and the URL a license check binds a site by is the one the site registers with its
+     * configuration. The course service uses both when it generates content.
      */
-    private const TIMEZONE_PATH_PREFIXES = [
-        request_audit::CLIENT_AI_SERVICES => ['/cv/', '/jobmatch/'],
+    private const CLIENT_OMITTED_IDENTITY_FIELDS = [
+        request_audit::CLIENT_AI_SERVICES => ['site_url', 'timezone'],
     ];
 
     /**
@@ -274,22 +275,18 @@ class datacurso_api_base {
     }
 
     /**
-     * Whether a request of this client to the given path carries the user's timezone.
+     * The identity fields a request to a path must not carry, because of its route, its client or its component.
+     *
+     * A privacy route needs the site id and the pseudonym only, whoever calls it.
      *
      * @param string $path Endpoint path, starting with "/".
-     * @return bool
+     * @return string[] Field names.
      */
-    private function sends_timezone(string $path): bool {
-        $prefixes = self::TIMEZONE_PATH_PREFIXES[$this->get_client_name()] ?? null;
-        if ($prefixes === null) {
-            return true;
-        }
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($path, $prefix)) {
-                return true;
-            }
-        }
-        return false;
+    private function get_omitted_identity_fields(string $path): array {
+        $privacy = self::is_privacy_path($path) ? ['site_url', 'timezone'] : [];
+        $client = self::CLIENT_OMITTED_IDENTITY_FIELDS[$this->get_client_name()] ?? [];
+        $component = self::OMITTED_IDENTITY_FIELDS[$this->pluginidentity->get_component() ?? ''] ?? [];
+        return array_merge($privacy, $client, $component);
     }
 
     /**
@@ -553,16 +550,14 @@ class datacurso_api_base {
             'userid' => outbound_privacy::pseudonymise_userid_value($payload['userid'] ?? $USER->id),
             'lang' => $payload['lang'] ?? current_language(),
             'site_url' => $CFG->wwwroot,
+            'timezone' => \core_date::get_user_timezone(),
         ];
-        // The timezone only goes to the routes that use it.
-        if ($this->sends_timezone($path)) {
-            $defaultpayload['timezone'] = \core_date::get_user_timezone();
-        }
         if ($this->bodyasgiven || !$this->adds_identity_fields($path)) {
             $defaultpayload = [];
         }
-        // What a component must not send is removed from the body, whoever put it there.
-        $omitted = array_flip(self::OMITTED_IDENTITY_FIELDS[$this->pluginidentity->get_component() ?? ''] ?? []);
+        // What this request must not send is removed from the body, whoever put it there.
+        $omittedfields = $this->get_omitted_identity_fields($path);
+        $omitted = array_flip($omittedfields);
         $defaultpayload = array_diff_key($defaultpayload, $omitted);
         // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a
         // POST; the query is the one cURL appends to a GET; the body of a PUT is JSON too; a multipart

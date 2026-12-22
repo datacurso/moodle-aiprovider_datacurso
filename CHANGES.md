@@ -25,6 +25,12 @@
   erasure unconfirmed. Backed by `remote_privacy_test`.
 
 ### Changed
+- **The site URL and the timezone only travel where they are used (`AIP-PRIV-001-R1`)**
+  The requests of the AI services carry neither `site_url` nor `timezone` (the CV and job matching routes included: the
+  timezone never changed their answers), the text and image processors stop sending `X-Site-Url`, and no privacy route
+  carries either one. The course generation requests keep both. The site URL still reaches the token manager with the
+  configuration of the site, which it uses when a license check names none. Backed by `identity_minimisation_test`,
+  `jedomi_contract_test`, `process_site_headers_test` and `privacy_provider_test`.
 - **Smart Rules AI requests carry no site URL or timezone (`CDR-PRIV-001-R2`)**
   The shared transport leaves both out of the requests of `local_coursedynamicrules`; the site id, the pseudonym and the
   language are still sent, and every other component is unchanged. Backed by `datacurso_api_base_test`; the signature of
