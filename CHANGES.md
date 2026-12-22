@@ -26,6 +26,10 @@
   The services apply their default limit, one request at a time included, when a site unticks **Enable request limit**;
   only Datacurso support raises or removes a limit, and **One request at a time** can be turned off only while the limit
   is ticked. The help texts and the README say so; the settings behave as before. Backed by `request_limit_help_test`.
+- **An erasure left unconfirmed is kept until the final report (`AIP-PRIV-001-R1`)**
+  The retry task remembers the stores erased without confirmation, also those of the data request that queued it, and
+  its final event and notice include them. The notice lists apart what was not erased and what was not confirmed.
+  Backed by `erase_remote_privacy_task_test`.
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
   New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
   through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`

@@ -181,7 +181,13 @@ class remote_privacy {
         $pending = $result->get_unhandled_stores();
         if ($pending !== []) {
             try {
-                erase_remote_privacy_task::queue(outbound_privacy::pseudonymise_userid($userid), $userid, $pending, false);
+                erase_remote_privacy_task::queue(
+                    outbound_privacy::pseudonymise_userid($userid),
+                    $userid,
+                    $pending,
+                    false,
+                    $result->get_unconfirmed_stores()
+                );
             } catch (\Throwable $e) {
                 debugging('The remote erasure could not be queued: ' . get_class($e), DEBUG_DEVELOPER);
             }

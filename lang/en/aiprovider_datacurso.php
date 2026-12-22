@@ -357,7 +357,7 @@ $string['registration_status'] = 'Last status';
 $string['registration_verified'] = 'Registration verified';
 $string['registrationsettings'] = 'Registration API';
 $string['remainingtokens'] = 'Remaining balance';
-$string['remoteprivacyfailed_body'] = 'The data the Datacurso services keep about the user with id {$a->userid} could not be erased or its erasure could not be confirmed. No further attempt is made. Pending: {$a->stores}. Ask Datacurso support to erase it, quoting the pseudonym printed by: php ai/provider/datacurso/cli/pseudonym.php --userid={$a->userid}';
+$string['remoteprivacyfailed_body'] = 'The data the Datacurso services keep about the user with id {$a->userid} could not be erased or its erasure could not be confirmed. No further attempt is made. Not erased: {$a->notdeleted}. Erasure not confirmed: {$a->unconfirmed}. Ask Datacurso support to erase it, quoting the pseudonym printed by: php ai/provider/datacurso/cli/pseudonym.php --userid={$a->userid}';
 $string['remoteprivacyfailed_subject'] = 'Datacurso: a remote erasure of user data was not completed';
 $string['remoteprivacypending'] = 'The remote erasure did not reach every store; it will be retried.';
 $string['reportspagetitle'] = 'Datacurso AI Provider reports';

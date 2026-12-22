@@ -357,7 +357,7 @@ $string['registration_status'] = 'Último estado';
 $string['registration_verified'] = 'Registro verificado';
 $string['registrationsettings'] = 'API de registro';
 $string['remainingtokens'] = 'Saldo restante';
-$string['remoteprivacyfailed_body'] = 'No se pudieron borrar, o no se pudo confirmar el borrado de, los datos que los servicios de Datacurso guardan del usuario con id {$a->userid}. No se harán más intentos. Pendiente: {$a->stores}. Solicite el borrado al soporte de Datacurso indicando el seudónimo que muestra: php ai/provider/datacurso/cli/pseudonym.php --userid={$a->userid}';
+$string['remoteprivacyfailed_body'] = 'No se pudieron borrar, o no se pudo confirmar el borrado de, los datos que los servicios de Datacurso guardan del usuario con id {$a->userid}. No se harán más intentos. Sin borrar: {$a->notdeleted}. Borrado sin confirmar: {$a->unconfirmed}. Solicite el borrado al soporte de Datacurso indicando el seudónimo que muestra: php ai/provider/datacurso/cli/pseudonym.php --userid={$a->userid}';
 $string['remoteprivacyfailed_subject'] = 'Datacurso: un borrado remoto de datos de usuario no se completó';
 $string['remoteprivacypending'] = 'El borrado remoto no llegó a todos los almacenes; se reintentará.';
 $string['reportspagetitle'] = 'Informes del proveedor de IA Datacurso';

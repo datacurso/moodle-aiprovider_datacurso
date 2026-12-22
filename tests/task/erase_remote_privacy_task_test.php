@@ -310,6 +310,152 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
     }
 
     /**
+     * A task for the chat sessions and the token manager, with what the sinks of the notices need.
+     *
+     * @param int $attempts Attempts left, the next run included.
+     * @return erase_remote_privacy_task
+     */
+    private function make_two_store_task(int $attempts): erase_remote_privacy_task {
+        $this->preventResetByRollback();
+        message_update_providers('aiprovider_datacurso');
+        $task = $this->make_task($attempts);
+        $data = $task->get_custom_data();
+        $data->stores = [remote_privacy::STORE_AI_SERVICES_CHAT, remote_privacy::STORE_TOKEN_MANAGER];
+        $task->set_custom_data($data);
+        return $task;
+    }
+
+    /**
+     * Queue a chat purge that the confirming purge contradicts, then a token manager that fails.
+     */
+    private function queue_unconfirmed_chat_and_failed_token_manager(): void {
+        $this->curl->enqueue('{"deleted":true,"deleted_sessions":1,"deleted_messages":2}');
+        $this->curl->enqueue('{"deleted":true,"deleted_sessions":1,"deleted_messages":1}');
+        $this->curl->enqueue('{"detail":"boom"}', 500);
+    }
+
+    /**
+     * Run an attempt that has to be retried.
+     *
+     * @param erase_remote_privacy_task $task Task.
+     * @param int $left Attempts left after it.
+     */
+    private function run_retried_attempt(erase_remote_privacy_task $task, int $left): void {
+        try {
+            $task->execute();
+            $this->fail('The task must fail to be retried.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('remoteprivacypending', $e->errorcode);
+        }
+        $this->resetDebugging();
+        $task->set_attempts_available($left);
+    }
+
+    /**
+     * The text of the notice for user 7.
+     *
+     * @param string $notdeleted Stores not erased.
+     * @param string $unconfirmed Stores erased without confirmation.
+     * @return string
+     */
+    private static function notice_body(string $notdeleted, string $unconfirmed): string {
+        $data = (object) ['userid' => 7, 'notdeleted' => $notdeleted, 'unconfirmed' => $unconfirmed];
+        return get_string('remoteprivacyfailed_body', 'aiprovider_datacurso', $data);
+    }
+
+    /**
+     * A store erased without confirmation is still reported when the other store succeeds on a later attempt.
+     */
+    public function test_an_unconfirmed_store_is_reported_after_the_failed_one_succeeds(): void {
+        $task = $this->make_two_store_task(erase_remote_privacy_task::ATTEMPTS);
+        $events = $this->redirectEvents();
+        $messages = $this->redirectMessages();
+        $this->queue_unconfirmed_chat_and_failed_token_manager();
+        $this->run_retried_attempt($task, erase_remote_privacy_task::ATTEMPTS - 1);
+
+        $this->curl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1}}}');
+        $this->curl->enqueue('{"status":"exported","data":{"ratelimit":[]}}');
+        $task->execute();
+
+        $final = array_values(array_filter($events->get_events(), fn($e) => $e instanceof remote_privacy_incomplete));
+        $this->assertCount(1, $final);
+        $this->assertSame(1, $final[0]->other['final']);
+        $this->assertSame('unconfirmed', $final[0]->other['stores'][remote_privacy::STORE_AI_SERVICES_CHAT]['confirmation']);
+        $this->assertSame(
+            self::notice_body(get_string('none'), remote_privacy::STORE_AI_SERVICES_CHAT),
+            $messages->get_messages()[0]->fullmessage
+        );
+    }
+
+    /**
+     * When the failed store is given up, the notice tells it apart from the unconfirmed one.
+     */
+    public function test_the_notice_tells_not_erased_from_not_confirmed(): void {
+        $task = $this->make_two_store_task(2);
+        $messages = $this->redirectMessages();
+        $this->queue_unconfirmed_chat_and_failed_token_manager();
+        $this->run_retried_attempt($task, 1);
+
+        $this->curl->enqueue('{"detail":"boom"}', 500);
+        $task->execute();
+        $this->resetDebugging();
+
+        $this->assertSame(
+            self::notice_body(remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_AI_SERVICES_CHAT),
+            $messages->get_messages()[0]->fullmessage
+        );
+    }
+
+    /**
+     * A store a later attempt confirms is no longer reported.
+     */
+    public function test_a_store_confirmed_by_a_later_attempt_is_not_reported(): void {
+        $task = $this->make_two_store_task(erase_remote_privacy_task::ATTEMPTS);
+        $data = $task->get_custom_data();
+        $data->stores = [remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_SHOP];
+        $task->set_custom_data($data);
+        $events = $this->redirectEvents();
+        $messages = $this->redirectMessages();
+        // The token manager keeps a record, so it is unconfirmed, and the shop fails: both are asked again.
+        $this->curl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1},"shop":{"status":"failed"}}}');
+        $this->curl->enqueue('{"status":"exported","data":{"ratelimit":[{"retained":false}]}}');
+        $this->run_retried_attempt($task, erase_remote_privacy_task::ATTEMPTS - 1);
+
+        $this->curl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1},"shop":{"status":"ok","anonymised":1}}}');
+        $this->curl->enqueue('{"status":"exported","data":{"ratelimit":[],"shop":[]}}');
+        $task->execute();
+
+        $this->assertSame([], array_filter($events->get_events(), fn($e) => $e instanceof remote_privacy_incomplete));
+        $this->assertSame([], $messages->get_messages());
+    }
+
+    /**
+     * The erasure asked by the data request carries its unconfirmed stores into the retry task.
+     */
+    public function test_the_queued_retry_remembers_what_the_first_erasure_left_unconfirmed(): void {
+        outbound_privacy::get_pseudonym_secret();
+        $course = new fake_curl();
+        $operation = new remote_privacy(
+            fn() => new fake_transport_client($course, 'aiprovider_datacurso'),
+            fn() => new fake_transport_client($this->curl)
+        );
+        foreach ([1, 2] as $unused) {
+            $course->enqueue('{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[]}');
+            $course->enqueue('{"status":"exported","data":{"requests":[],"token_usage":[],"threads":[]}}');
+        }
+        $this->queue_unconfirmed_chat_and_failed_token_manager();
+
+        $operation->erase(7);
+        $this->resetDebugging();
+
+        $tasks = array_values(\core\task\manager::get_adhoc_tasks(erase_remote_privacy_task::class));
+        $this->assertSame(
+            [remote_privacy::STORE_AI_SERVICES_CHAT => 'erased'],
+            (array) $tasks[0]->get_custom_data()->unconfirmed
+        );
+    }
+
+    /**
      * The status check counts the pending erasures.
      */
     public function test_the_status_check_counts_the_pending_erasures(): void {

@@ -135,6 +135,21 @@ final class remote_privacy_result {
     }
 
     /**
+     * The stores whose erasure was accepted but not confirmed, and that no retry is pending for.
+     *
+     * @return array<string, string> Store name => status.
+     */
+    public function get_unconfirmed_stores(): array {
+        $unconfirmed = [];
+        foreach ($this->stores as $store => $item) {
+            if ($item['confirmation'] === self::CONFIRMATION_UNCONFIRMED && !self::is_unhandled($item)) {
+                $unconfirmed[$store] = $item['status'];
+            }
+        }
+        return $unconfirmed;
+    }
+
+    /**
      * Whether the erasure or export of one store is still to be done.
      *
      * @param array $item Outcome of the store.
