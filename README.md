@@ -427,7 +427,8 @@ Site administrators are notified when the erasure is given up. After the last on
 task ends (the pseudonym goes with it) and the event `remote_privacy_incomplete` is logged with `final = 1`. The status
 check "Remote erasures pending" (`Site administration > Reports > System status`) counts the tasks still waiting.
 
-**Deleted accounts.** Deleting a Moodle user also queues an erasure of the token manager with `account_deleted: true`,
+**Deleted accounts.** Deleting a Moodle user, with or without a data request, also queues an erasure of the course
+service, the AI tutor chat sessions and the token manager (with the shop), with `account_deleted: true`,
 so that the counters of a window still open are erased too. While the account exists they are retained until their
 window ends, so that erasing never gives a new quota.
 

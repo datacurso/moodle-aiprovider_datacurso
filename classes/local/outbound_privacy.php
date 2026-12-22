@@ -236,13 +236,13 @@ final class outbound_privacy {
         }
         self::$unresolved[$token] = true;
 
-        // Ask the token manager to drop what it keeps of an account that is gone, counters included. Queued, so a
+        // Ask every service to drop what it keeps of an account that is gone, counters included. Queued, so a
         // bulk deletion never waits for a service; nothing was ever sent without a secret and a license key.
         if (!$hadsecret || empty(get_config('aiprovider_datacurso', 'licensekey'))) {
             return;
         }
         try {
-            erase_remote_privacy_task::queue($token, (int) $event->objectid, [remote_privacy::STORE_TOKEN_MANAGER], true);
+            erase_remote_privacy_task::queue($token, (int) $event->objectid, remote_privacy::SUPPORTED_STORES, true);
         } catch (\Throwable $e) {
             debugging('The remote erasure could not be queued: ' . get_class($e), DEBUG_DEVELOPER);
         }

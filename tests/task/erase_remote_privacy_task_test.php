@@ -130,7 +130,7 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
     }
 
     /**
-     * Deleting a user queues the erasure of the token manager with the deleted account.
+     * Deleting a user queues the erasure of every store the provider can erase, with the deleted account.
      */
     public function test_deleting_a_user_queues_the_erasure_of_the_deleted_account(): void {
         $user = $this->getDataGenerator()->create_user();
@@ -142,7 +142,12 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
         $this->assertCount(1, $tasks);
         $data = $tasks[0]->get_custom_data();
         $this->assertSame($pseudonym, $data->pseudonym);
-        $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $data->stores);
+        $this->assertSame([
+            remote_privacy::STORE_COURSE_SERVICE_COURSEGEN,
+            remote_privacy::STORE_COURSE_SERVICE_SMARTRULES,
+            remote_privacy::STORE_AI_SERVICES_CHAT,
+            remote_privacy::STORE_TOKEN_MANAGER,
+        ], $data->stores);
         $this->assertTrue($data->account_deleted);
         $this->assertSame([], $this->curl->calls, 'Nothing is sent from inside the event observer.');
     }
@@ -238,6 +243,38 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
 
         $this->assertSame([], $sink->get_messages_by_component('aiprovider_datacurso'));
         $sink->close();
+    }
+
+    /**
+     * The queued erasure of a deleted account asks the course service, the tutor chat and the token manager.
+     */
+    public function test_the_erasure_of_a_deleted_account_asks_every_service(): void {
+        $course = new fake_curl();
+        \core\di::set(remote_privacy::class, new remote_privacy(
+            fn() => new fake_transport_client($course, 'aiprovider_datacurso'),
+            fn() => new fake_transport_client($this->curl)
+        ));
+        foreach ([1, 2] as $unused) {
+            $course->enqueue('{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[]}');
+            $course->enqueue('{"status":"exported","data":{"requests":[],"token_usage":[],"threads":[]}}');
+            $this->curl->enqueue('{"deleted":true,"deleted_sessions":0,"deleted_messages":0}');
+        }
+        $this->curl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1}}}');
+        $this->curl->enqueue('{"status":"exported","data":{"ratelimit":[]}}');
+        delete_user($this->getDataGenerator()->create_user());
+
+        $tasks = array_values(\core\task\manager::get_adhoc_tasks(erase_remote_privacy_task::class));
+        $tasks[0]->set_attempts_available(erase_remote_privacy_task::ATTEMPTS);
+        $tasks[0]->execute();
+
+        $this->assertSame([
+            'https://example.invalid/privacy/erase', 'https://example.invalid/privacy/export',
+            'https://example.invalid/privacy/erase', 'https://example.invalid/privacy/export',
+        ], array_column($course->calls, 'url'));
+        $this->assertSame([
+            'https://example.invalid/chat/sessions/purge', 'https://example.invalid/chat/sessions/purge',
+            'https://example.invalid/privacy/erase', 'https://example.invalid/privacy/export',
+        ], array_column($this->curl->calls, 'url'));
     }
 
     /**

@@ -15,8 +15,8 @@
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
   New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
   through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`
-  and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the token manager with the
-  account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
+  and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the course service, the AI
+  tutor chat sessions and the token manager, with the account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
 - **The privacy requests to the course service follow the URL of the site (`AIP-PRIV-001-R1`)**
   A client built without a URL now uses the course service URL the development settings of Course Creator AI configure,
   as the generation requests of Course Creator AI and Smart Rules AI do; without one the public service is used, as
