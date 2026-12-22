@@ -422,7 +422,8 @@ balance or with an inactive subscription is refused there, and the store then re
 
 **Retry.** When a store of an erasure ends `failed` or `skipped`, the adhoc task
 `\aiprovider_datacurso\task\erase_remote_privacy_task` is queued with the pseudonym, the Moodle user id, the pending
-stores and the account flag, and Moodle retries it with an increasing delay, up to 10 attempts. After the last one the
+stores and the account flag, and Moodle retries it with an increasing delay, up to 18 attempts (a little over seven days).
+Site administrators are notified when the erasure is given up. After the last one the
 task ends (the pseudonym goes with it) and the event `remote_privacy_incomplete` is logged with `final = 1`. The status
 check "Remote erasures pending" (`Site administration > Reports > System status`) counts the tasks still waiting.
 

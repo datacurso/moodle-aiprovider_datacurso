@@ -18,13 +18,15 @@ namespace aiprovider_datacurso\task;
 
 use aiprovider_datacurso\event\remote_privacy_incomplete;
 use aiprovider_datacurso\local\remote_privacy;
+use aiprovider_datacurso\local\remote_privacy_notice;
 
 /**
  * Retries the remote erasure of a user's data that did not reach every store.
  *
  * The task data holds the pseudonym, the stores still pending and whether the account is deleted; the pseudonym is
- * kept nowhere else and goes with the task. Moodle retries a failed adhoc task with an increasing delay. After
- * the last attempt the task ends and the event remote_privacy_incomplete is logged as final.
+ * kept nowhere else and goes with the task. Moodle retries a failed adhoc task with a delay that doubles from one
+ * minute up to one day, so the attempts span a little over seven days. After the last one the task ends, the event
+ * remote_privacy_incomplete is logged as final and the site administrators are notified.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -32,7 +34,7 @@ use aiprovider_datacurso\local\remote_privacy;
  */
 class erase_remote_privacy_task extends \core\task\adhoc_task {
     /** @var int Attempts before the erasure is given up. */
-    public const ATTEMPTS = 10;
+    public const ATTEMPTS = 18;
 
     /**
      * Queue an erasure; the same pending erasure is queued once.
@@ -76,6 +78,7 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
         if ($result->has_failures()) {
             $attempt = self::ATTEMPTS - $left + 1;
             remote_privacy_incomplete::create_from_result((int) $data->userid, $result, $attempt, true)->trigger();
+            remote_privacy_notice::send((int) $data->userid, $result);
         }
     }
 }

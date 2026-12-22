@@ -13,7 +13,8 @@
   leave both stores `unsupported`, as before. The export of a user has a section with the counts and records of the
   token manager. Backed by `remote_privacy_test`, `privacy_remote_test` and `privacy_provider_test`.
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
-  New adhoc task `erase_remote_privacy_task` (10 attempts), a status check that counts the pending ones, and `attempt`
+  New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
+  through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`
   and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the token manager with the
   account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
 - **The privacy requests to the course service follow the URL of the site (`AIP-PRIV-001-R1`)**

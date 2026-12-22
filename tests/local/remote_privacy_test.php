@@ -587,7 +587,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertSame((int) $user->id, $data->userid);
         $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $data->stores);
         $this->assertFalse($data->account_deleted);
-        $this->assertSame(10, $tasks[0]->get_attempts_available());
+        $this->assertSame(erase_remote_privacy_task::ATTEMPTS, $tasks[0]->get_attempts_available());
     }
 
     /**

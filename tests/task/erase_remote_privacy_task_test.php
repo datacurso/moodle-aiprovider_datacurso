@@ -37,6 +37,7 @@ require_once($CFG->dirroot . '/ai/provider/datacurso/tests/fixtures/fake_transpo
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers \aiprovider_datacurso\task\erase_remote_privacy_task
  * @covers \aiprovider_datacurso\check\remote_privacy_pending
+ * @covers \aiprovider_datacurso\local\remote_privacy_notice
  */
 final class erase_remote_privacy_task_test extends \advanced_testcase {
     /** @var fake_curl Transport of the AI services. */
@@ -144,6 +145,99 @@ final class erase_remote_privacy_task_test extends \advanced_testcase {
         $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $data->stores);
         $this->assertTrue($data->account_deleted);
         $this->assertSame([], $this->curl->calls, 'Nothing is sent from inside the event observer.');
+    }
+
+    /**
+     * Run by Moodle with its own backoff, a failing erasure is attempted 18 times over about seven days.
+     */
+    public function test_moodle_retries_a_failing_erasure_for_about_seven_days(): void {
+        $this->preventResetByRollback();
+        $clock = $this->mock_clock_with_frozen();
+        $started = $clock->time();
+        erase_remote_privacy_task::queue(str_repeat('a', 32), 7, [remote_privacy::STORE_TOKEN_MANAGER], true);
+
+        $runs = 0;
+        $last = $started;
+        while ($queued = \core\task\manager::get_adhoc_tasks(erase_remote_privacy_task::class)) {
+            $clock->set_to(max($clock->time(), reset($queued)->get_next_run_time() + 1));
+            $task = \core\task\manager::get_next_adhoc_task($clock->time());
+            $runs++;
+            $last = $clock->time();
+            $this->curl->enqueue('{"detail":"boom"}', 500);
+            $this->run_as_cron($task);
+            $this->assertLessThan(40, $runs, 'The task never ends.');
+        }
+        $this->resetDebugging();
+
+        $this->assertSame(18, erase_remote_privacy_task::ATTEMPTS);
+        $this->assertSame(18, $runs);
+        $this->assertGreaterThanOrEqual(7 * DAYSECS, $last - $started);
+        $this->assertLessThan(8 * DAYSECS, $last - $started);
+    }
+
+    /**
+     * Run a task and report its outcome to Moodle, as cron does.
+     *
+     * @param \core\task\adhoc_task $task Task taken from the queue.
+     */
+    private function run_as_cron(\core\task\adhoc_task $task): void {
+        try {
+            $task->execute();
+        } catch (\moodle_exception $e) {
+            \core\task\manager::adhoc_task_failed($task);
+            return;
+        }
+        \core\task\manager::adhoc_task_complete($task);
+    }
+
+    /**
+     * When the erasure is given up every site administrator is notified, without the pseudonym.
+     */
+    public function test_the_last_attempt_notifies_the_site_administrators(): void {
+        $this->preventResetByRollback();
+        message_update_providers('aiprovider_datacurso');
+        $second = $this->getDataGenerator()->create_user();
+        set_config('siteadmins', get_config('core', 'siteadmins') . ',' . $second->id);
+        $this->curl->enqueue('{"detail":"boom"}', 500);
+        $sink = $this->redirectMessages();
+
+        $this->make_task(1)->execute();
+        $this->resetDebugging();
+
+        $messages = $sink->get_messages_by_component_and_type('aiprovider_datacurso', 'remoteprivacyfailed');
+        $sink->close();
+        $admins = array_map('intval', array_keys(get_admins()));
+        $this->assertEqualsCanonicalizing($admins, array_map(fn($message) => (int) $message->useridto, $messages));
+        $message = reset($messages);
+        $this->assertSame(get_string('remoteprivacyfailed_subject', 'aiprovider_datacurso'), $message->subject);
+        $this->assertStringContainsString('--userid=7', $message->fullmessage);
+        $this->assertStringContainsString(remote_privacy::STORE_TOKEN_MANAGER, $message->fullmessage);
+        $this->assertStringNotContainsString(str_repeat('a', 32), json_encode($message));
+    }
+
+    /**
+     * Neither an attempt that will be retried nor a successful erasure notifies anybody.
+     */
+    public function test_retried_and_successful_attempts_notify_nobody(): void {
+        $this->preventResetByRollback();
+        message_update_providers('aiprovider_datacurso');
+        $sink = $this->redirectMessages();
+
+        $this->curl->enqueue('{"detail":"boom"}', 500);
+        try {
+            $this->make_task(2)->execute();
+            $this->fail('The task must fail to be retried.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('remoteprivacypending', $e->errorcode);
+        }
+        $this->resetDebugging();
+        remote_privacy::reset_circuit_breaker();
+        $this->curl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1}}}');
+        $this->curl->enqueue('{"status":"exported","data":{"ratelimit":[]}}');
+        $this->make_task(1)->execute();
+
+        $this->assertSame([], $sink->get_messages_by_component('aiprovider_datacurso'));
+        $sink->close();
     }
 
     /**
