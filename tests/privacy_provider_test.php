@@ -303,6 +303,7 @@ final class privacy_provider_test extends provider_testcase {
             $course->enqueue('{"status":"exported","data":{"requests":[],"token_usage":[],"threads":[]}}');
         }
         $services = new httpclient\fake_curl();
+        $services->enqueue('{"exported":true,"sessions":[]}');
         $services->enqueue('{"status":"exported","data":{"request_log":[{"status":"invalid"}],"ratelimit":[]}}');
         \core\di::set(local\remote_privacy::class, new local\remote_privacy(
             fn() => new httpclient\fake_transport_client($course, 'aiprovider_datacurso'),

@@ -46,7 +46,8 @@ use aiprovider_datacurso\task\erase_remote_privacy_task;
  *    with the license key of the request. An erasure is confirmed by a follow-up export that must be empty.
  *  - STORE_AI_SERVICES_CHAT: the AI services keep the AI tutor chat sessions. Erase is
  *    POST /chat/sessions/purge for the user on this site, confirmed by a second purge that must find no
- *    session. There is no export route by user, so an export reports STATUS_UNSUPPORTED.
+ *    session. Export is POST /chat/sessions/export for the same user and site. Services without that route
+ *    (404, 405) report STATUS_UNSUPPORTED.
  *  - STORE_TOKEN_MANAGER: the token manager keeps the credit and request counters and the consumption records.
  *    Erase is POST /privacy/erase and export is POST /privacy/export of the AI services, which forward them to
  *    it, with the site id, the pseudonym, the scope "user" and whether the Moodle account is deleted. An erasure
@@ -119,6 +120,8 @@ class remote_privacy {
     public const PATH_COURSE_EXPORT = '/privacy/export';
     /** @var string Chat session purge route of the AI services. */
     public const PATH_CHAT_PURGE = '/chat/sessions/purge';
+    /** @var string Chat session export route of the AI services. */
+    public const PATH_CHAT_EXPORT = '/chat/sessions/export';
 
     /** @var string Erase route of the token manager, forwarded by the AI services. */
     public const PATH_TM_ERASE = '/privacy/erase';
@@ -262,12 +265,7 @@ class remote_privacy {
             } else if ($erase) {
                 $this->erase_chat_sessions($result, $pseudonym);
             } else {
-                // The AI services export chat sessions only by session id, which the AI tutor holds, not by user.
-                $result->set(
-                    self::STORE_AI_SERVICES_CHAT,
-                    remote_privacy_result::STATUS_UNSUPPORTED,
-                    ['requestvia' => 'local_dttutor']
-                );
+                $this->export_chat_sessions($result, $pseudonym);
             }
         }
 
@@ -657,6 +655,52 @@ class remote_privacy {
         }
 
         $result->set($store, $status, $detail, null, $confirmation);
+    }
+
+    /**
+     * Export the AI tutor chat sessions of the user.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $pseudonym Pseudonym of the user.
+     */
+    private function export_chat_sessions(remote_privacy_result $result, string $pseudonym): void {
+        $store = self::STORE_AI_SERVICES_CHAT;
+        if (self::is_service_down(self::SERVICE_AI)) {
+            $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], self::ERROR_SERVICE_DOWN);
+            return;
+        }
+        try {
+            $client = $this->services_client();
+            $response = self::send(self::SERVICE_AI, $client, self::PATH_CHAT_EXPORT, ['userid' => $pseudonym]);
+        } catch (\Throwable $e) {
+            if (self::is_missing_route($e)) {
+                // Older services export a conversation only by session id, which the AI tutor holds.
+                $result->set($store, remote_privacy_result::STATUS_UNSUPPORTED, ['requestvia' => 'local_dttutor']);
+                return;
+            }
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            return;
+        }
+        if (($response['exported'] ?? null) !== true || !is_array($response['sessions'] ?? null)) {
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+
+        $sessions = array_values($response['sessions']);
+        // Conversations of the user that another license key opened are counted, never returned.
+        $omitted = (int) ($response['omitted_sessions'] ?? 0);
+        $status = $sessions === [] && $omitted === 0
+            ? remote_privacy_result::STATUS_NOTHING
+            : remote_privacy_result::STATUS_EXPORTED;
+        $result->set($store, $status, [
+            'sessions' => count($sessions),
+            'messages' => (int) array_sum(array_map(
+                static fn($session): int => count((array) ($session['messages'] ?? [])),
+                $sessions
+            )),
+            'omitted' => $omitted,
+            'records' => $sessions,
+        ]);
     }
 
     /**

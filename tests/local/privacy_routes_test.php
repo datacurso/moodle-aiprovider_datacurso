@@ -44,6 +44,8 @@ final class privacy_routes_test extends \advanced_testcase {
             'exact erase' => ['/privacy/erase', true],
             'exact export' => ['/privacy/export', true],
             'chat purge' => ['/chat/sessions/purge', true],
+            'chat export' => ['/chat/sessions/export', true],
+            'export as a prefix' => ['/chat/sessions/exportall', false],
             'no leading slash' => ['privacy/export', true],
             'query string' => ['/privacy/erase?x=1', true],
             'fragment' => ['/chat/sessions/purge#a', true],

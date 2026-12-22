@@ -32,6 +32,9 @@ final class privacy_routes {
     /** @var string Route that purges the chat sessions of a user, which is not under a privacy segment. */
     public const CHAT_PURGE = '/chat/sessions/purge';
 
+    /** @var string Route that exports the chat sessions of a user, which is not under a privacy segment either. */
+    public const CHAT_EXPORT = '/chat/sessions/export';
+
     /** @var string First or second segment of every other privacy route: `/privacy/...`, `/<service>/privacy/...`. */
     private const PATTERN = '#^/(?:[^/]+/)?privacy(?:/|$)#';
 
@@ -57,7 +60,7 @@ final class privacy_routes {
             return false;
         }
         $clean = '/' . $clean;
-        if ($clean === self::CHAT_PURGE) {
+        if ($clean === self::CHAT_PURGE || $clean === self::CHAT_EXPORT) {
             return true;
         }
         return preg_match(self::PATTERN, $clean) === 1;

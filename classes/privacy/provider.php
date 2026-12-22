@@ -192,8 +192,8 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
      * user by, as metadata of the plugin subcontext. It is the value to quote to Datacurso support to
      * erase or export the data a service could not handle automatically. The secret is never created here.
      * It also exports the outcome of {@see remote_privacy::export()} per store, under the subfolder
-     * "privacy:export:remote": the data of the stores that export it (the course service and the token
-     * manager), or the status of the others (unsupported, failed, skipped or nothing).
+     * "privacy:export:remote": the data of the stores that export it (the course service, the AI tutor chat
+     * sessions and the token manager), or the status of the others (unsupported, failed, skipped or nothing).
      *
      * @param approved_contextlist $contextlist The approved contexts to export information for.
      */

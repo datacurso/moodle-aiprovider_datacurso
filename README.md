@@ -338,7 +338,7 @@ Every request to a Datacurso service travels over HTTPS with the certificate cha
 redirect answer is never followed, because it would hand the license key and the content to another host: the request
 fails instead. Requests to the AI services give up after 300 seconds, file downloads after 300 seconds and requests to
 the shop after 30 seconds; opening the connection may take up to 30 seconds. The privacy routes (`/privacy/erase`,
-`/privacy/export` and `/chat/sessions/purge`) give up sooner, after 20 seconds, with 5 seconds to open the connection,
+`/privacy/export`, `/chat/sessions/purge` and `/chat/sessions/export`) give up sooner, after 20 seconds, with 5 seconds to open the connection,
 because they run inside user deletions that the data privacy tool makes for many users in one cron run.
 
 Developers who run the services locally over plain HTTP can allow it by adding this line to `config.php`:
@@ -407,7 +407,7 @@ every remote call is recorded with the event `external_request_completed` descri
 | Store | What it keeps per pseudonym | Erase and export | Retention |
 | --- | --- | --- | --- |
 | Course service (course-ai-v2) | The generation requests of `local_coursegen` and `local_coursedynamicrules` | Automatic. The provider calls `POST /api/v1/privacy/erase` and `POST /api/v1/privacy/export` once per plugin, by site, pseudonym and scope `user`. An erasure is confirmed by a follow-up export that must come back empty. The service only reaches data created with the license key of the request | Purged after 30 days by default |
-| AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. There is no export by user: the sessions can only be read by session id, which the AI tutor holds | 7 days from the last use of the session |
+| AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. Export automatic: `POST /chat/sessions/export` returns the conversations opened with the license key of the request, and only counts the others. Services without that route leave the export `unsupported`. The same conversations are also in the export of the AI tutor, so a data export can hold them twice | 7 days from the last use of the session |
 | Token manager | The credit and request limit counters and the consumption records (see below) | Automatic. The provider calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the token manager, with the body `{site_id, userid, scope: "user", account_deleted}` signed for that pseudonym. An erasure is confirmed by a follow-up export that may only hold the records declared retained | See below |
 | Shop | The credit consumption ledger (service, action, credits, balance and date) | Through the token manager, where the shop supports it (off by default in the service); otherwise requested from Datacurso support with the pseudonym | While the license exists |
 
@@ -533,7 +533,7 @@ They are not sent by:
 - The download of a generated image by the image processor.
 - The chat stream that the browser opens directly to the AI services.
 - Requests of the AI services client on paths with no mapped service, such as `/cv/` and `/jobmatch/`.
-- The privacy routes `/privacy/erase`, `/privacy/export` and `/chat/sessions/purge`, so an erasure or export is never
+- The privacy routes `/privacy/erase`, `/privacy/export`, `/chat/sessions/purge` and `/chat/sessions/export`, so an erasure or export is never
   refused because the user used up a limit. They are not counted by the request limit either.
 
 ### Retention and location

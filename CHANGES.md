@@ -1,6 +1,11 @@
 ## [Unreleased]
 
 ### Added
+- **The AI tutor chat sessions are exported by the provider (`AIP-PRIV-001-R1`)**
+  `remote_privacy` calls `POST /chat/sessions/export` for the user on this site and adds the conversations to the data
+  export. It is a privacy route: no request limit, no credit limit headers, short timeouts. Services without it (404,
+  405) leave the store `unsupported`, as before. The same conversations are also in the export of the AI tutor. Backed
+  by `remote_privacy_test`, `privacy_remote_test` and `privacy_routes_test`.
 - **The token manager data is erased and exported by the provider (`AIP-PRIV-001-R1`)**
   `remote_privacy` calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the
   token manager, signed, with `{site_id, userid, scope: "user", account_deleted}`. The shop is reported from the same
