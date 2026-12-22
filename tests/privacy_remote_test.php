@@ -152,9 +152,11 @@ final class privacy_remote_test extends provider_testcase {
         $curl->enqueue(json_encode(['status' => 'exported',
             'data' => ['requests' => [$request], 'token_usage' => [], 'threads' => []]]));
         $curl->enqueue('{"detail":"boom"}', 500);
+        $servicescurl = new fake_curl();
+        $servicescurl->enqueue(json_encode(['status' => 'exported', 'data' => ['ratelimit' => [['tokensused' => 5]]]]));
         \core\di::set(remote_privacy::class, new remote_privacy(
             fn() => new fake_transport_client($curl, 'aiprovider_datacurso'),
-            fn() => new fake_transport_client(new fake_curl())
+            fn() => new fake_transport_client($servicescurl)
         ));
 
         $this->export_all_data_for_user((int) $user->id, 'aiprovider_datacurso');
@@ -171,7 +173,11 @@ final class privacy_remote_test extends provider_testcase {
         $smartrules = $writer->get_data(array_merge($base, [remote_privacy::STORE_COURSE_SERVICE_SMARTRULES]));
         $this->assertSame(remote_privacy_result::STATUS_FAILED, $smartrules->status);
         $this->assertSame('httperror', $smartrules->error);
-        $unsupported = [remote_privacy::STORE_AI_SERVICES_CHAT, remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_SHOP];
+        $tokenmanager = $writer->get_data(array_merge($base, [remote_privacy::STORE_TOKEN_MANAGER]));
+        $this->assertSame(remote_privacy_result::STATUS_EXPORTED, $tokenmanager->status);
+        $this->assertSame(['ratelimit' => 1], $tokenmanager->detail['counts']);
+        $this->assertSame([['tokensused' => 5]], $tokenmanager->detail['records']['ratelimit']);
+        $unsupported = [remote_privacy::STORE_AI_SERVICES_CHAT, remote_privacy::STORE_SHOP];
         foreach ($unsupported as $store) {
             $item = $writer->get_data(array_merge($base, [$store]));
             $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $item->status, $store);
@@ -216,6 +222,8 @@ final class privacy_remote_test extends provider_testcase {
         $servicescurl = new fake_curl();
         $servicescurl->enqueue('{"deleted":true,"deleted_sessions":2,"deleted_messages":5}');
         $servicescurl->enqueue('{"deleted":true,"deleted_sessions":0,"deleted_messages":0}');
+        $servicescurl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1}}}');
+        $servicescurl->enqueue('{"status":"exported","data":{"ratelimit":[]}}');
         self::register_fake_transports($coursecurl, $servicescurl);
         $sink = $this->redirectEvents();
 
@@ -241,7 +249,8 @@ final class privacy_remote_test extends provider_testcase {
                 'status' => remote_privacy_result::STATUS_ERASED, 'error' => null,
                 'confirmation' => remote_privacy_result::CONFIRMATION_CONFIRMED],
             remote_privacy::STORE_TOKEN_MANAGER => [
-                'status' => remote_privacy_result::STATUS_UNSUPPORTED, 'error' => null, 'confirmation' => null],
+                'status' => remote_privacy_result::STATUS_ERASED, 'error' => null,
+                'confirmation' => remote_privacy_result::CONFIRMATION_CONFIRMED],
             remote_privacy::STORE_SHOP => [
                 'status' => remote_privacy_result::STATUS_UNSUPPORTED, 'error' => null, 'confirmation' => null],
         ], $event->other['stores']);
@@ -255,7 +264,7 @@ final class privacy_remote_test extends provider_testcase {
     }
 
     /**
-     * An erasure that reached and confirmed every supported store logs nothing, though two stores are unsupported.
+     * An erasure that reached and confirmed every supported store logs nothing, though the shop is unsupported.
      */
     public function test_complete_remote_erasure_is_not_logged(): void {
         $user = $this->getDataGenerator()->create_user();
@@ -269,6 +278,8 @@ final class privacy_remote_test extends provider_testcase {
         $servicescurl = new fake_curl();
         $servicescurl->enqueue('{"deleted":true,"deleted_sessions":0,"deleted_messages":0}');
         $servicescurl->enqueue('{"deleted":true,"deleted_sessions":0,"deleted_messages":0}');
+        $servicescurl->enqueue('{"status":"erased","stores":{"ratelimit":{"deleted":1}}}');
+        $servicescurl->enqueue('{"status":"exported","data":{"ratelimit":[]}}');
         self::register_fake_transports($coursecurl, $servicescurl);
         $sink = $this->redirectEvents();
 

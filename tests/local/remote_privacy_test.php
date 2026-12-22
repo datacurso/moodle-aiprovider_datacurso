@@ -18,6 +18,7 @@ namespace aiprovider_datacurso\local;
 
 use aiprovider_datacurso\httpclient\fake_curl;
 use aiprovider_datacurso\httpclient\fake_transport_client;
+use aiprovider_datacurso\task\erase_remote_privacy_task;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -115,6 +116,48 @@ final class remote_privacy_test extends \advanced_testcase {
     }
 
     /**
+     * JSON answer of the token manager erase route.
+     *
+     * @param array $stores Stores that differ from "nothing kept".
+     * @return string
+     */
+    private static function tm_erased(array $stores = []): string {
+        return json_encode(['status' => 'erased', 'stores' => $stores + [
+            'ratelimit' => ['deleted' => 1],
+            'request_windows' => ['deleted' => 2, 'retained' => 0, 'retained_until' => null],
+            'request_decisions' => ['deleted' => 0],
+            'request_log' => ['anonymised' => 3],
+            'consumption_records' => ['anonymised' => 4],
+        ]]);
+    }
+
+    /**
+     * JSON answer of the token manager export route.
+     *
+     * @param array $data Records kept, by collection.
+     * @return string
+     */
+    private static function tm_exported(array $data = []): string {
+        return json_encode(['status' => 'exported', 'data' => $data + [
+            'ratelimit' => [], 'request_windows' => [], 'request_decisions' => [], 'request_log' => [],
+            'consumption_records' => [],
+        ]]);
+    }
+
+    /**
+     * Calls of the AI services transport to one route.
+     *
+     * @param string $path Route.
+     * @return array
+     */
+    private function calls_to(string $path): array {
+        return array_values(array_filter(
+            $this->servicescurl->calls,
+            fn($call) => $call['url'] === 'https://example.invalid' . $path
+        ));
+    }
+
+    /**
      * Queue a fully successful erasure of every supported store.
      */
     private function queue_successful_erasure(): void {
@@ -127,6 +170,9 @@ final class remote_privacy_test extends \advanced_testcase {
         // Chat sessions: purge, then the confirming purge.
         $this->servicescurl->enqueue(self::purged(3, 12));
         $this->servicescurl->enqueue(self::purged(0, 0));
+        // Token manager: erase, then the confirming export.
+        $this->servicescurl->enqueue(self::tm_erased());
+        $this->servicescurl->enqueue(self::tm_exported());
     }
 
     /**
@@ -172,9 +218,9 @@ final class remote_privacy_test extends \advanced_testcase {
             $this->assertSame($pseudonym, $body['userid']);
             $this->assertSame(get_config('aiprovider_datacurso', 'site_uuid'), $body['site_id']);
         }
-        $this->assertCount(2, $this->servicescurl->calls);
-        foreach ($this->servicescurl->calls as $call) {
-            $this->assertSame('https://example.invalid/chat/sessions/purge', $call['url']);
+        $this->assertCount(4, $this->servicescurl->calls);
+        $this->assertCount(2, $this->calls_to('/chat/sessions/purge'));
+        foreach ($this->calls_to('/chat/sessions/purge') as $call) {
             $body = json_decode($call['params'], true);
             $this->assertSame($pseudonym, $body['userid']);
             $this->assertFalse($body['all_users']);
@@ -254,24 +300,240 @@ final class remote_privacy_test extends \advanced_testcase {
     }
 
     /**
-     * The token manager and the shop have no privacy endpoint: they are reported unsupported, with the support route.
+     * The token manager has a privacy route: it is supported, erased and confirmed.
      */
-    public function test_token_manager_and_shop_are_unsupported(): void {
+    public function test_token_manager_store_is_supported(): void {
         $user = $this->getDataGenerator()->create_user();
-        $pseudonym = outbound_privacy::pseudonymise_userid($user->id);
         $this->queue_successful_erasure();
 
         $result = $this->make_operation()->erase((int) $user->id);
 
-        foreach ([remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_SHOP] as $store) {
-            $item = $result->get($store);
-            $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $item['status'], $store);
-            $this->assertSame(['requestvia' => 'datacurso_support', 'pseudonym' => $pseudonym], $item['detail']);
-        }
-        // Unsupported stores are known gaps, not failures of the operation.
+        $this->assertContains(remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::SUPPORTED_STORES);
+        $item = $result->get(remote_privacy::STORE_TOKEN_MANAGER);
+        $this->assertSame(remote_privacy_result::STATUS_ERASED, $item['status']);
+        $this->assertSame(remote_privacy_result::CONFIRMATION_CONFIRMED, $item['confirmation']);
+        $this->assertSame(['anonymised' => 4], $item['detail']['stores']['consumption_records']);
+        // An answer without the shop leaves it as a known gap, not a failure.
+        $shop = $result->get(remote_privacy::STORE_SHOP);
+        $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $shop['status']);
+        $this->assertSame('datacurso_support', $shop['detail']['requestvia']);
         $this->assertFalse($result->has_failures());
     }
 
+    /**
+     * The token manager call carries exactly the contract body, signed for the pseudonym of another user.
+     */
+    public function test_erase_sends_the_pseudonym_and_account_flag_signed(): void {
+        set_config(site_config_secret::SECRET, str_repeat('ab', 32), 'aiprovider_datacurso');
+        $user = $this->getDataGenerator()->create_user();
+        $this->setAdminUser();
+        $pseudonym = outbound_privacy::pseudonymise_userid($user->id);
+        $this->queue_successful_erasure();
+
+        $this->make_operation()->erase((int) $user->id);
+
+        foreach (['/privacy/erase', '/privacy/export'] as $path) {
+            $calls = $this->calls_to($path);
+            $this->assertCount(1, $calls, $path);
+            $body = json_decode($calls[0]['params'], true);
+            $this->assertSame(['site_id', 'userid', 'scope', 'account_deleted'], array_keys($body), $path);
+            $this->assertSame(get_config('aiprovider_datacurso', 'site_uuid'), $body['site_id']);
+            $this->assertSame($pseudonym, $body['userid']);
+            $this->assertSame('user', $body['scope']);
+            $this->assertFalse($body['account_deleted']);
+            $headers = $calls[0]['options']['CURLOPT_HTTPHEADER'];
+            $this->assertContains('License-Key: test-key', $headers);
+            $this->assertStringNotContainsString('X-RateLimit', implode("\n", $headers));
+            $token = preg_grep('/^X-Datacurso-Token: /', $headers);
+            $this->assertCount(1, $token, $path);
+            $claims = json_decode(base64_decode(strtr(explode('.', reset($token))[1], '-_', '+/')), true);
+            $this->assertSame($pseudonym, $claims['sub']);
+            $this->assertSame($path, $claims['p']);
+            $this->assertSame(hash('sha256', $calls[0]['params']), $claims['bh']);
+            $this->assertSame(
+                transport_policy::PRIVACY_TIMEOUT,
+                $calls[0]['options']['CURLOPT_TIMEOUT']
+            );
+        }
+    }
+
+    /**
+     * A deleted account is declared by the retry task path, and only the asked stores are called.
+     */
+    public function test_erase_by_pseudonym_declares_the_deleted_account(): void {
+        $this->servicescurl->enqueue(self::tm_erased());
+        $this->servicescurl->enqueue(self::tm_exported());
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_TOKEN_MANAGER],
+            true
+        );
+
+        $this->assertSame(
+            [remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_SHOP],
+            array_keys($result->get_stores())
+        );
+        $this->assertSame([], $this->coursecurl->calls);
+        $this->assertCount(2, $this->servicescurl->calls);
+        $this->assertTrue(json_decode($this->servicescurl->calls[0]['params'], true)['account_deleted']);
+    }
+
+    /**
+     * Services without the route (404, 405) leave the store unsupported with the support route, never an exception.
+     */
+    public function test_404_from_the_service_reports_unsupported(): void {
+        foreach ([404, 405] as $status) {
+            remote_privacy::reset_circuit_breaker();
+            $this->servicescurl->calls = [];
+            $this->servicescurl->enqueue('{"detail":"Not Found"}', $status);
+
+            $result = $this->make_operation()->erase_pseudonym(
+                str_repeat('b', 32),
+                [remote_privacy::STORE_TOKEN_MANAGER],
+                false
+            );
+            $this->resetDebugging();
+
+            foreach ([remote_privacy::STORE_TOKEN_MANAGER, remote_privacy::STORE_SHOP] as $store) {
+                $item = $result->get($store);
+                $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $item['status'], "$status $store");
+                $this->assertSame('datacurso_support', $item['detail']['requestvia']);
+            }
+            $this->assertFalse($result->has_failures());
+            $this->assertCount(1, $this->servicescurl->calls);
+        }
+    }
+
+    /**
+     * What remains after an erasure is confirmed only when the service declared it retained.
+     */
+    public function test_confirmation_ignores_what_the_service_declares_retained(): void {
+        $window = ['counter' => 'local_socialcert', 'count' => 1];
+        $retained = ['request_windows' => ['deleted' => 0, 'retained' => 1, 'retained_until' => 1900000000]];
+        $cases = [
+            [[$window], remote_privacy_result::CONFIRMATION_CONFIRMED],
+            [[$window, $window], remote_privacy_result::CONFIRMATION_UNCONFIRMED],
+        ];
+        foreach ($cases as [$left, $expected]) {
+            $this->servicescurl->enqueue(self::tm_erased($retained));
+            $this->servicescurl->enqueue(self::tm_exported(['request_windows' => $left]));
+            $result = $this->make_operation()->erase_pseudonym(
+                str_repeat('c', 32),
+                [remote_privacy::STORE_TOKEN_MANAGER],
+                false
+            );
+            $this->assertSame($expected, $result->get(remote_privacy::STORE_TOKEN_MANAGER)['confirmation']);
+        }
+    }
+
+    /**
+     * The shop is reported from the answer of the token manager.
+     */
+    public function test_shop_is_reported_from_the_token_manager_answer(): void {
+        $cases = [
+            [['status' => 'ok', 'anonymised' => 5], remote_privacy_result::STATUS_ERASED, null],
+            [['status' => 'ok', 'anonymised' => 0], remote_privacy_result::STATUS_NOTHING, null],
+            [['status' => 'unsupported', 'anonymised' => 0], remote_privacy_result::STATUS_UNSUPPORTED, null],
+            [['status' => 'failed', 'anonymised' => 0], remote_privacy_result::STATUS_FAILED, 'shopfailed'],
+        ];
+        foreach ($cases as [$shop, $status, $error]) {
+            $this->servicescurl->enqueue(self::tm_erased(['shop' => $shop]));
+            $this->servicescurl->enqueue(self::tm_exported());
+            $result = $this->make_operation()->erase_pseudonym(
+                str_repeat('d', 32),
+                [remote_privacy::STORE_SHOP],
+                false
+            );
+            $item = $result->get(remote_privacy::STORE_SHOP);
+            $this->assertSame($status, $item['status']);
+            $this->assertSame($error, $item['error']);
+        }
+    }
+
+    /**
+     * The export of the token manager has the counts per collection and the records.
+     */
+    public function test_export_returns_the_token_manager_records(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $record = ['service_id' => 'local_coursegen', 'tokensused' => 12];
+        $this->coursecurl->enqueue(self::exported());
+        $this->coursecurl->enqueue(self::exported());
+        $this->servicescurl->enqueue(self::tm_exported(['ratelimit' => [$record]]));
+
+        $result = $this->make_operation()->export((int) $user->id);
+
+        $item = $result->get(remote_privacy::STORE_TOKEN_MANAGER);
+        $this->assertSame(remote_privacy_result::STATUS_EXPORTED, $item['status']);
+        $this->assertSame(1, $item['detail']['counts']['ratelimit']);
+        $this->assertSame(0, $item['detail']['counts']['request_log']);
+        $this->assertSame([$record], $item['detail']['records']['ratelimit']);
+        $this->assertSame(
+            remote_privacy_result::STATUS_UNSUPPORTED,
+            $result->get(remote_privacy::STORE_SHOP)['status']
+        );
+    }
+
+    /**
+     * A store that fails or is skipped queues the retry task, with the pseudonym only in the task data.
+     */
+    public function test_failed_store_queues_the_retry_task(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $this->queue_successful_erasure();
+        $this->make_operation()->erase((int) $user->id);
+        $this->assertSame([], \core\task\manager::get_adhoc_tasks(erase_remote_privacy_task::class));
+
+        $this->coursecurl->queue = [];
+        foreach ([1, 2] as $unused) {
+            $this->coursecurl->enqueue(self::erased(0, []));
+            $this->coursecurl->enqueue(self::exported());
+        }
+        $this->servicescurl->queue = [];
+        $this->servicescurl->enqueue(self::purged(0, 0));
+        $this->servicescurl->enqueue(self::purged(0, 0));
+        $this->servicescurl->enqueue('{"detail":"boom"}', 500);
+        $this->make_operation()->erase((int) $user->id);
+        $this->resetDebugging();
+
+        $tasks = array_values(\core\task\manager::get_adhoc_tasks(erase_remote_privacy_task::class));
+        $this->assertCount(1, $tasks);
+        $data = $tasks[0]->get_custom_data();
+        $this->assertSame(outbound_privacy::pseudonymise_userid($user->id), $data->pseudonym);
+        $this->assertSame((int) $user->id, $data->userid);
+        $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $data->stores);
+        $this->assertFalse($data->account_deleted);
+        $this->assertSame(10, $tasks[0]->get_attempts_available());
+    }
+
+    /**
+     * The course service counts the files it removed; only files it could not remove leave the erasure unconfirmed.
+     */
+    public function test_course_service_files_are_reported_and_checked(): void {
+        // The export lists no leftover files once the rows are gone, so the answer of the erasure decides.
+        $listed = json_encode(['status' => 'exported', 'data' => [
+            'requests' => [], 'token_usage' => [], 'threads' => [], 'files' => ['course_given_up/t1/a.png'],
+        ]]);
+        $counts = ['files' => 3, 'directories' => 2, 'provider_files' => 1, 'activity_reruns' => 1, 'files_failed' => 0];
+        $this->coursecurl->enqueue(json_encode(['status' => 'erased', 'requests' => 1, 'threads' => 1,
+            'erased_thread_ids' => ['t1']] + $counts));
+        $this->coursecurl->enqueue($listed);
+        $this->coursecurl->enqueue(json_encode(['status' => 'erased', 'requests' => 0, 'threads' => 0,
+            'erased_thread_ids' => [], 'files_failed' => 1]));
+        $this->coursecurl->enqueue(self::exported());
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('e', 32),
+            [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN, remote_privacy::STORE_COURSE_SERVICE_SMARTRULES],
+            false
+        );
+
+        $coursegen = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
+        $this->assertSame(['requests' => 1, 'threads' => 1, 'threadids' => ['t1']] + $counts, $coursegen['detail']);
+        $this->assertSame(remote_privacy_result::CONFIRMATION_CONFIRMED, $coursegen['confirmation']);
+        $smartrules = $result->get(remote_privacy::STORE_COURSE_SERVICE_SMARTRULES);
+        $this->assertSame(1, $smartrules['detail']['files_failed']);
+        $this->assertSame(remote_privacy_result::CONFIRMATION_UNCONFIRMED, $smartrules['confirmation']);
+    }
     /**
      * Exporting returns the course service data per plugin; the chat sessions have no export route.
      */
@@ -280,6 +542,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $request = ['thread_id' => 't1', 'request_type' => 'course', 'status' => 'completed'];
         $this->coursecurl->enqueue(self::exported([$request]));
         $this->coursecurl->enqueue(self::exported());
+        $this->servicescurl->enqueue(self::tm_exported());
 
         $result = $this->make_operation()->export((int) $user->id);
 
@@ -293,7 +556,7 @@ final class remote_privacy_test extends \advanced_testcase {
         );
         $chat = $result->get(remote_privacy::STORE_AI_SERVICES_CHAT);
         $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $chat['status']);
-        $this->assertSame([], $this->servicescurl->calls, 'Exporting never purges the chat sessions.');
+        $this->assertSame([], $this->calls_to('/chat/sessions/purge'), 'Exporting never purges the chat sessions.');
         $this->assertSame('https://example.invalid/privacy/export', $this->coursecurl->calls[0]['url']);
     }
 
@@ -329,6 +592,10 @@ final class remote_privacy_test extends \advanced_testcase {
             $this->assertSame('providerdisabled', $result->get($store)['error']);
         }
         $this->assertSame(
+            remote_privacy_result::STATUS_SKIPPED,
+            $result->get(remote_privacy::STORE_TOKEN_MANAGER)['status']
+        );
+        $this->assertSame(
             remote_privacy_result::STATUS_UNSUPPORTED,
             $result->get(remote_privacy::STORE_SHOP)['status']
         );
@@ -362,10 +629,10 @@ final class remote_privacy_test extends \advanced_testcase {
             fn($event) => $event instanceof \aiprovider_datacurso\event\external_request_completed
         ));
         $sink->close();
-        $this->assertCount(6, $events);
+        $this->assertCount(8, $events);
         $endpoints = array_map(fn($event) => $event->other['endpoint'], $events);
         $this->assertSame(['/privacy/erase', '/privacy/export', '/privacy/erase', '/privacy/export',
-            '/chat/sessions/purge', '/chat/sessions/purge'], $endpoints);
+            '/chat/sessions/purge', '/chat/sessions/purge', '/privacy/erase', '/privacy/export'], $endpoints);
         foreach ($events as $event) {
             $this->assertSame('success', $event->other['result']);
             $logged = json_encode($event->get_data());
@@ -408,10 +675,12 @@ final class remote_privacy_test extends \advanced_testcase {
         $second = $this->getDataGenerator()->create_user();
         // The course service does not answer (timeout or refused connection); the AI services do.
         $this->coursecurl->enqueue('', 0, 'Operation timed out', 28);
-        $this->servicescurl->enqueue(self::purged(0, 0));
-        $this->servicescurl->enqueue(self::purged(0, 0));
-        $this->servicescurl->enqueue(self::purged(0, 0));
-        $this->servicescurl->enqueue(self::purged(0, 0));
+        foreach ([1, 2] as $unused) {
+            $this->servicescurl->enqueue(self::purged(0, 0));
+            $this->servicescurl->enqueue(self::purged(0, 0));
+            $this->servicescurl->enqueue(self::tm_erased());
+            $this->servicescurl->enqueue(self::tm_exported());
+        }
 
         $result = $this->make_operation()->erase((int) $first->id);
         $this->resetDebugging();
@@ -437,9 +706,10 @@ final class remote_privacy_test extends \advanced_testcase {
             $this->assertSame(remote_privacy::ERROR_SERVICE_DOWN, $result->get($store)['error'], $store);
         }
         $this->assertCount(1, $this->coursecurl->calls);
-        $this->assertCount(4, $this->servicescurl->calls);
+        $this->assertCount(4, $this->calls_to('/chat/sessions/purge'));
 
         // The export is held back the same way.
+        $this->servicescurl->enqueue(self::tm_exported());
         $result = $this->make_operation()->export((int) $second->id);
         $this->assertSame(
             remote_privacy::ERROR_SERVICE_DOWN,
@@ -469,7 +739,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $chat = $result->get(remote_privacy::STORE_AI_SERVICES_CHAT);
         $this->assertSame(remote_privacy_result::STATUS_SKIPPED, $chat['status']);
         $this->assertSame(remote_privacy::ERROR_SERVICE_DOWN, $chat['error']);
-        $this->assertCount(1, $this->servicescurl->calls);
+        $this->assertCount(1, $this->calls_to('/chat/sessions/purge'));
         $this->assertCount(8, $this->coursecurl->calls, 'The course service is another service: still called.');
 
         remote_privacy::reset_circuit_breaker();
@@ -477,7 +747,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->queue_successful_erasure();
         $result = $this->make_operation()->erase((int) $user->id);
         $this->assertFalse($result->has_failures());
-        $this->assertCount(3, $this->servicescurl->calls);
+        $this->assertCount(3, $this->calls_to('/chat/sessions/purge'));
     }
 
     /**
@@ -487,6 +757,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $user = $this->getDataGenerator()->create_user();
         $this->coursecurl->enqueue('{"detail":"license_not_allowed"}', 403);
         $this->coursecurl->enqueue('{"detail":"not found"}', 404);
+        $this->servicescurl->enqueue('{"detail":"license_not_allowed"}', 403);
         $this->servicescurl->enqueue('{"detail":"license_not_allowed"}', 403);
 
         $result = $this->make_operation()->erase((int) $user->id);
@@ -501,6 +772,6 @@ final class remote_privacy_test extends \advanced_testcase {
         $result = $this->make_operation()->erase((int) $user->id);
         $this->assertFalse($result->has_failures());
         $this->assertCount(6, $this->coursecurl->calls);
-        $this->assertCount(3, $this->servicescurl->calls);
+        $this->assertCount(3, $this->calls_to('/chat/sessions/purge'));
     }
 }

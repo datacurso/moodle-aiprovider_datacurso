@@ -55,6 +55,9 @@ $string['chart_actions'] = 'Credits distribution by service';
 $string['chart_tokens_by_day'] = 'Credits consumption by day';
 $string['chart_tokens_by_month'] = 'Number of credits consumed per month';
 $string['chart_user_consumption'] = 'Credits consumed by user per service';
+$string['check_remote_privacy_pending'] = 'Remote erasures pending';
+$string['check_remote_privacy_pending_ok'] = 'No erasure of user data is waiting to reach the Datacurso services.';
+$string['check_remote_privacy_pending_warning'] = '{$a} erasure(s) of user data are still waiting to reach the Datacurso services. Each one is retried automatically; when the attempts run out it is logged as incomplete.';
 $string['cli_pseudonym_help'] = 'Print the pseudonym the Datacurso services know a user by, to quote in an erasure or export request to Datacurso support. It is computed from the user id, so it also works for deleted users.
 
 Options:
@@ -353,6 +356,7 @@ $string['registration_status'] = 'Last status';
 $string['registration_verified'] = 'Registration verified';
 $string['registrationsettings'] = 'Registration API';
 $string['remainingtokens'] = 'Remaining balance';
+$string['remoteprivacypending'] = 'The remote erasure did not reach every store; it will be retried.';
 $string['reportspagetitle'] = 'Datacurso AI Provider reports';
 $string['request_limit_unavailable'] = 'Your AI usage limit could not be checked right now, so the request was not sent. Please try again in a few minutes.';
 $string['request_signature_invalid'] = 'It could not be confirmed that the request comes from this site. Please try again; if it keeps happening, tell the site administrator.';

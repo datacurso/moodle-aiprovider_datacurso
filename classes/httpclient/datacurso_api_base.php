@@ -48,6 +48,9 @@ class datacurso_api_base {
         request_audit::CLIENT_AI_SERVICES => ['/cv/', '/jobmatch/'],
     ];
 
+    /** @var bool True when the body of the requests travels exactly as the caller gave it. */
+    private bool $bodyasgiven = false;
+
     /** @var string $baseurl The base URL for Datacurso API requests */
     protected $baseurl;
 
@@ -206,6 +209,19 @@ class datacurso_api_base {
      */
     private static function is_safe_id(mixed $value): bool {
         return is_string($value) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $value) === 1;
+    }
+
+    /**
+     * Send the body of the next requests exactly as given, without the identity fields.
+     *
+     * For routes whose body is fixed by their contract, such as the privacy routes of the token manager. The request
+     * keeps its headers and signature.
+     *
+     * @return static
+     */
+    public function send_bodies_as_given(): static {
+        $this->bodyasgiven = true;
+        return $this;
     }
 
     /**
@@ -532,7 +548,7 @@ class datacurso_api_base {
         if ($this->sends_timezone($path)) {
             $defaultpayload['timezone'] = \core_date::get_user_timezone();
         }
-        if (!$this->adds_identity_fields($path)) {
+        if ($this->bodyasgiven || !$this->adds_identity_fields($path)) {
             $defaultpayload = [];
         }
         // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a

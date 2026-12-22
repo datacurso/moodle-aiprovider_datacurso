@@ -55,6 +55,9 @@ $string['chart_actions'] = 'Distribución de créditos por servicio';
 $string['chart_tokens_by_day'] = 'Consumo de créditos por día';
 $string['chart_tokens_by_month'] = 'Número de créditos consumidos por mes';
 $string['chart_user_consumption'] = 'Créditos consumidos por usuario por servicio';
+$string['check_remote_privacy_pending'] = 'Borrados remotos pendientes';
+$string['check_remote_privacy_pending_ok'] = 'No hay ningún borrado de datos de usuario pendiente de llegar a los servicios de Datacurso.';
+$string['check_remote_privacy_pending_warning'] = 'Hay {$a} borrado(s) de datos de usuario pendientes de llegar a los servicios de Datacurso. Cada uno se reintenta automáticamente; cuando se agotan los intentos se registra como incompleto.';
 $string['cli_pseudonym_help'] = 'Muestra el seudónimo con el que los servicios de Datacurso conocen a un usuario, para indicarlo en una solicitud de borrado o exportación al soporte de Datacurso. Se calcula a partir del id del usuario, por lo que también funciona con usuarios eliminados.
 
 Opciones:
@@ -353,6 +356,7 @@ $string['registration_status'] = 'Último estado';
 $string['registration_verified'] = 'Registro verificado';
 $string['registrationsettings'] = 'API de registro';
 $string['remainingtokens'] = 'Saldo restante';
+$string['remoteprivacypending'] = 'El borrado remoto no llegó a todos los almacenes; se reintentará.';
 $string['reportspagetitle'] = 'Informes del proveedor de IA Datacurso';
 $string['request_limit_unavailable'] = 'No se pudo comprobar su límite de uso de IA en este momento, así que la solicitud no se envió. Inténtelo de nuevo en unos minutos.';
 $string['request_signature_invalid'] = 'No se pudo confirmar que la solicitud viene de este sitio. Inténtelo de nuevo; si sigue pasando, avise al administrador del sitio.';

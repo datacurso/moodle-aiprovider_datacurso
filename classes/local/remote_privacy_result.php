@@ -121,6 +121,18 @@ final class remote_privacy_result {
     }
 
     /**
+     * The stores whose request failed or was not sent, which are worth retrying.
+     *
+     * @return string[] Store names.
+     */
+    public function get_unhandled_stores(): array {
+        return array_keys(array_filter(
+            $this->stores,
+            static fn(array $item): bool => in_array($item['status'], [self::STATUS_FAILED, self::STATUS_SKIPPED], true)
+        ));
+    }
+
+    /**
      * Whether a store that can be reached was not handled: failed, skipped, or erased without confirmation.
      *
      * Unsupported stores are a known gap, not a failure: they are requested from Datacurso support.

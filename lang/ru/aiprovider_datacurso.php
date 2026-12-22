@@ -46,6 +46,9 @@ $string['assigned'] = 'Назначено';
 $string['chart_actions'] = 'Распределение кредитов по сервисам';
 $string['chart_tokens_by_day'] = 'Потребление кредитов по дням';
 $string['chart_tokens_by_month'] = 'Количество потребленных кредитов в месяц';
+$string['check_remote_privacy_pending'] = 'Ожидающие удалённые удаления';
+$string['check_remote_privacy_pending_ok'] = 'Нет удалений данных пользователей, ожидающих передачи в сервисы Datacurso.';
+$string['check_remote_privacy_pending_warning'] = 'Удалений данных пользователей, ещё не переданных в сервисы Datacurso: {$a}. Каждое повторяется автоматически; когда попытки исчерпаны, оно записывается в журнал как незавершённое.';
 $string['cli_pseudonym_help'] = 'Выводит псевдоним, под которым сервисы Datacurso знают пользователя, для указания в запросе на удаление или экспорт данных в службу поддержки Datacurso. Он вычисляется по идентификатору пользователя, поэтому работает и для удалённых пользователей.
 
 Параметры:
@@ -310,6 +313,7 @@ $string['registration_status'] = 'Последний статус';
 $string['registration_verified'] = 'Регистрация подтверждена';
 $string['registrationsettings'] = 'API регистрации';
 $string['remainingtokens'] = 'Остаток баланса';
+$string['remoteprivacypending'] = 'Удалённое удаление не достигло всех хранилищ; оно будет повторено.';
 $string['reportspagetitle'] = 'Отчёты поставщика ИИ Datacurso';
 $string['requestlimit_enable'] = 'Включить лимит запросов';
 $string['requestlimit_limit'] = 'Запросов за окно';

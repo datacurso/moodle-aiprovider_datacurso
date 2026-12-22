@@ -46,6 +46,9 @@ $string['assigned'] = 'Ditetapkan';
 $string['chart_actions'] = 'Distribusi kredit berdasarkan layanan';
 $string['chart_tokens_by_day'] = 'Konsumsi kredit per hari';
 $string['chart_tokens_by_month'] = 'Jumlah kredit yang dikonsumsi per bulan';
+$string['check_remote_privacy_pending'] = 'Penghapusan jarak jauh tertunda';
+$string['check_remote_privacy_pending_ok'] = 'Tidak ada penghapusan data pengguna yang menunggu untuk sampai ke layanan Datacurso.';
+$string['check_remote_privacy_pending_warning'] = '{$a} penghapusan data pengguna masih menunggu untuk sampai ke layanan Datacurso. Masing-masing dicoba ulang secara otomatis; jika percobaan habis, dicatat sebagai tidak lengkap.';
 $string['cli_pseudonym_help'] = 'Menampilkan pseudonim yang digunakan layanan Datacurso untuk mengenali pengguna, untuk dicantumkan dalam permintaan penghapusan atau ekspor kepada dukungan Datacurso. Pseudonim dihitung dari ID pengguna, sehingga juga berlaku untuk pengguna yang telah dihapus.
 
 Opsi:
@@ -310,6 +313,7 @@ $string['registration_status'] = 'Status terakhir';
 $string['registration_verified'] = 'Pendaftaran diverifikasi';
 $string['registrationsettings'] = 'API pendaftaran';
 $string['remainingtokens'] = 'Saldo tersisa';
+$string['remoteprivacypending'] = 'Penghapusan jarak jauh belum mencapai semua penyimpanan; akan dicoba ulang.';
 $string['reportspagetitle'] = 'Laporan penyedia AI Datacurso';
 $string['requestlimit_enable'] = 'Aktifkan batas permintaan';
 $string['requestlimit_limit'] = 'Permintaan per jendela';

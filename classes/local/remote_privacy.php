@@ -19,6 +19,7 @@ namespace aiprovider_datacurso\local;
 use aiprovider_datacurso\httpclient\ai_course_api;
 use aiprovider_datacurso\httpclient\ai_services_api;
 use aiprovider_datacurso\httpclient\datacurso_api_base;
+use aiprovider_datacurso\task\erase_remote_privacy_task;
 
 /**
  * Erases or exports, in the Datacurso services, what they keep about one Moodle user.
@@ -46,8 +47,17 @@ use aiprovider_datacurso\httpclient\datacurso_api_base;
  *  - STORE_AI_SERVICES_CHAT: the AI services keep the AI tutor chat sessions. Erase is
  *    POST /chat/sessions/purge for the user on this site, confirmed by a second purge that must find no
  *    session. There is no export route by user, so an export reports STATUS_UNSUPPORTED.
- *  - STORE_TOKEN_MANAGER and STORE_SHOP: no privacy route. They report STATUS_UNSUPPORTED with the
- *    pseudonym to quote to Datacurso support.
+ *  - STORE_TOKEN_MANAGER: the token manager keeps the credit and request counters and the consumption records.
+ *    Erase is POST /privacy/erase and export is POST /privacy/export of the AI services, which forward them to
+ *    it, with the site id, the pseudonym, the scope "user" and whether the Moodle account is deleted. An erasure
+ *    is confirmed by a follow-up export that must hold no more than what the service declared retained (the
+ *    counters of a window still open while the account exists).
+ *  - STORE_SHOP: the shop is reached only through the token manager, which reports the outcome in the same
+ *    answer. When it does not (older services, a shop without the route), it reports STATUS_UNSUPPORTED with
+ *    the pseudonym to quote to Datacurso support.
+ *
+ * Services without a token manager route answer 404 or 405: both stores then report STATUS_UNSUPPORTED. An
+ * erasure that leaves a store failed or skipped is retried by {@see erase_remote_privacy_task}.
  *
  * The user is identified by the pseudonym of {@see outbound_privacy}, computed read-only: when the site has no
  * pseudonym secret it never sent a pseudonym, every store reports STATUS_NOTHING and the secret is not created.
@@ -75,9 +85,9 @@ class remote_privacy {
     public const STORE_COURSE_SERVICE_SMARTRULES = 'course_service_local_coursedynamicrules';
     /** @var string AI services, AI tutor chat sessions. */
     public const STORE_AI_SERVICES_CHAT = 'ai_services_chat_sessions';
-    /** @var string Token manager: no privacy route. */
+    /** @var string Token manager: counters and consumption records. */
     public const STORE_TOKEN_MANAGER = 'token_manager';
-    /** @var string Shop: no privacy route. */
+    /** @var string Shop: reached through the token manager. */
     public const STORE_SHOP = 'shop';
 
     /** @var string[] Every store, in the order they are handled. */
@@ -94,6 +104,7 @@ class remote_privacy {
         self::STORE_COURSE_SERVICE_COURSEGEN,
         self::STORE_COURSE_SERVICE_SMARTRULES,
         self::STORE_AI_SERVICES_CHAT,
+        self::STORE_TOKEN_MANAGER,
     ];
 
     /** @var array<string, string> Plugin (service_id of the course service) of each course service store. */
@@ -109,6 +120,14 @@ class remote_privacy {
     /** @var string Chat session purge route of the AI services. */
     public const PATH_CHAT_PURGE = '/chat/sessions/purge';
 
+    /** @var string Erase route of the token manager, forwarded by the AI services. */
+    public const PATH_TM_ERASE = '/privacy/erase';
+    /** @var string Export route of the token manager, forwarded by the AI services. */
+    public const PATH_TM_EXPORT = '/privacy/export';
+
+    /** @var string Error of a shop the token manager could not reach. */
+    public const ERROR_SHOP = 'shopfailed';
+
     /** @var string Error of a store skipped because its service failed earlier in the same process. */
     public const ERROR_SERVICE_DOWN = 'servicedown';
 
@@ -116,6 +135,12 @@ class remote_privacy {
     private const SERVICE_COURSE = 'course';
     /** @var string Circuit breaker key of the AI services. */
     private const SERVICE_AI = 'aiservices';
+
+    /** @var string Circuit breaker key of the token manager, reached through the AI services. */
+    private const SERVICE_TOKEN = 'tokenmanager';
+
+    /** @var string[] Optional counts of the course service erasure, about files on its disk. */
+    private const COURSE_FILE_COUNTS = ['files', 'directories', 'provider_files', 'activity_reruns', 'files_failed'];
 
     /** @var string Where the stores without a privacy route are asked. */
     private const REQUEST_VIA_SUPPORT = 'datacurso_support';
@@ -138,13 +163,36 @@ class remote_privacy {
     }
 
     /**
-     * Erase what the Datacurso services keep about a user.
+     * Erase what the Datacurso services keep about a user. The stores left failed or skipped are retried later.
      *
      * @param int $userid Moodle user id; the user record may already be deleted.
      * @return remote_privacy_result Outcome per store.
      */
     public function erase(int $userid): remote_privacy_result {
-        return $this->run(remote_privacy_result::OPERATION_ERASE, $userid);
+        $result = $this->run(remote_privacy_result::OPERATION_ERASE, $userid);
+        $pending = $result->get_unhandled_stores();
+        if ($pending !== []) {
+            try {
+                erase_remote_privacy_task::queue(outbound_privacy::pseudonymise_userid($userid), $userid, $pending, false);
+            } catch (\Throwable $e) {
+                debugging('The remote erasure could not be queued: ' . get_class($e), DEBUG_DEVELOPER);
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Erase what the given stores keep under a pseudonym, without queuing any retry.
+     *
+     * @param string $pseudonym Pseudonym of the user.
+     * @param string[] $stores STORE_* constants to erase; the token manager and the shop go together.
+     * @param bool $accountdeleted Whether the Moodle account is deleted, so nothing has to be retained.
+     * @return remote_privacy_result Outcome of the stores asked.
+     */
+    public function erase_pseudonym(string $pseudonym, array $stores, bool $accountdeleted): remote_privacy_result {
+        $result = new remote_privacy_result(remote_privacy_result::OPERATION_ERASE);
+        $this->run_stores($result, $pseudonym, $stores, $accountdeleted);
+        return $result;
     }
 
     /**
@@ -175,38 +223,264 @@ class remote_privacy {
             return $result;
         }
 
+        $this->run_stores($result, $pseudonym, self::STORES, false);
+        return $result;
+    }
+
+    /**
+     * Run the operation of a result on the stores asked.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $pseudonym Pseudonym of the user.
+     * @param string[] $stores STORE_* constants.
+     * @param bool $accountdeleted Whether the Moodle account is deleted.
+     */
+    private function run_stores(
+        remote_privacy_result $result,
+        string $pseudonym,
+        array $stores,
+        bool $accountdeleted
+    ): void {
+        $erase = $result->get_operation() === remote_privacy_result::OPERATION_ERASE;
         $skipreason = self::skip_reason();
         foreach (self::COURSE_SERVICE_IDS as $store => $serviceid) {
+            if (!in_array($store, $stores, true)) {
+                continue;
+            }
             if ($skipreason !== null) {
                 $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
-            } else if ($operation === remote_privacy_result::OPERATION_ERASE) {
+            } else if ($erase) {
                 $this->erase_course_service($result, $store, $serviceid, $pseudonym);
             } else {
                 $this->export_course_service($result, $store, $serviceid, $pseudonym);
             }
         }
 
+        if (in_array(self::STORE_AI_SERVICES_CHAT, $stores, true)) {
+            if ($skipreason !== null) {
+                $result->set(self::STORE_AI_SERVICES_CHAT, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
+            } else if ($erase) {
+                $this->erase_chat_sessions($result, $pseudonym);
+            } else {
+                // The AI services export chat sessions only by session id, which the AI tutor holds, not by user.
+                $result->set(
+                    self::STORE_AI_SERVICES_CHAT,
+                    remote_privacy_result::STATUS_UNSUPPORTED,
+                    ['requestvia' => 'local_dttutor']
+                );
+            }
+        }
+
+        if (array_intersect([self::STORE_TOKEN_MANAGER, self::STORE_SHOP], $stores) === []) {
+            return;
+        }
         if ($skipreason !== null) {
-            $result->set(self::STORE_AI_SERVICES_CHAT, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
-        } else if ($operation === remote_privacy_result::OPERATION_ERASE) {
-            $this->erase_chat_sessions($result, $pseudonym);
+            $result->set(self::STORE_TOKEN_MANAGER, remote_privacy_result::STATUS_SKIPPED, [], $skipreason);
+            self::set_unsupported($result, self::STORE_SHOP, $pseudonym);
+            return;
+        }
+        $this->run_token_manager($result, $pseudonym, $accountdeleted);
+    }
+
+    /**
+     * Report a store that has no route to be handled, with the support route.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $store Store name.
+     * @param string $pseudonym Pseudonym of the user.
+     */
+    private static function set_unsupported(remote_privacy_result $result, string $store, string $pseudonym): void {
+        $result->set($store, remote_privacy_result::STATUS_UNSUPPORTED, [
+            'requestvia' => self::REQUEST_VIA_SUPPORT,
+            'pseudonym' => $pseudonym,
+        ]);
+    }
+
+    /**
+     * Erase or export the token manager, and report the shop from the same answer.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param string $pseudonym Pseudonym of the user.
+     * @param bool $accountdeleted Whether the Moodle account is deleted.
+     */
+    private function run_token_manager(remote_privacy_result $result, string $pseudonym, bool $accountdeleted): void {
+        $store = self::STORE_TOKEN_MANAGER;
+        // Both stay a known gap unless the answer says otherwise; the order of the stores is kept.
+        self::set_unsupported($result, $store, $pseudonym);
+        self::set_unsupported($result, self::STORE_SHOP, $pseudonym);
+        if (self::is_service_down(self::SERVICE_TOKEN)) {
+            $result->set($store, remote_privacy_result::STATUS_SKIPPED, [], self::ERROR_SERVICE_DOWN);
+            return;
+        }
+        $erase = $result->get_operation() === remote_privacy_result::OPERATION_ERASE;
+        $body = [
+            'site_id' => datacurso_api_base::get_site_uuid(),
+            'userid' => $pseudonym,
+            'scope' => 'user',
+            'account_deleted' => $accountdeleted,
+        ];
+        try {
+            $client = $this->services_client()->send_bodies_as_given();
+            $path = $erase ? self::PATH_TM_ERASE : self::PATH_TM_EXPORT;
+            $response = self::send(self::SERVICE_TOKEN, $client, $path, $body);
+        } catch (\Throwable $e) {
+            if (self::is_missing_route($e)) {
+                self::set_unsupported($result, $store, $pseudonym);
+            } else {
+                $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            }
+            return;
+        }
+        if ($erase) {
+            $this->report_token_manager_erasure($result, $client, $body, $response);
         } else {
-            // The AI services export chat sessions only by session id, which the AI tutor holds, not by user.
+            self::report_token_manager_export($result, $response);
+        }
+    }
+
+    /**
+     * Report the erasure of the token manager and the shop, confirming it with an export.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param datacurso_api_base $client AI services client that sends the body as given.
+     * @param array $body Body of the erasure.
+     * @param array|null $response Answer of the erasure.
+     */
+    private function report_token_manager_erasure(
+        remote_privacy_result $result,
+        datacurso_api_base $client,
+        array $body,
+        ?array $response
+    ): void {
+        if (($response['status'] ?? null) !== 'erased' || !is_array($response['stores'] ?? null)) {
+            $result->set(self::STORE_TOKEN_MANAGER, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+        $counts = $response['stores'];
+        $shop = $counts['shop'] ?? null;
+        unset($counts['shop']);
+
+        $detail = ['stores' => $counts];
+        $left = null;
+        try {
+            $export = self::send(self::SERVICE_TOKEN, $client, self::PATH_TM_EXPORT, $body);
+            if (($export['status'] ?? null) === 'exported' && is_array($export['data'] ?? null)) {
+                $left = $export['data'];
+            }
+        } catch (\Throwable $e) {
+            $detail['confirmationerror'] = request_audit::error_code($e);
+        }
+
+        $touched = 0;
+        foreach ($counts as $count) {
+            foreach (['deleted', 'anonymised', 'retained'] as $key) {
+                $touched += (int) ($count[$key] ?? 0);
+            }
+        }
+        $result->set(
+            self::STORE_TOKEN_MANAGER,
+            $touched === 0 ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_ERASED,
+            $detail,
+            null,
+            self::only_retained_is_left($left, $counts)
+                ? remote_privacy_result::CONFIRMATION_CONFIRMED
+                : remote_privacy_result::CONFIRMATION_UNCONFIRMED
+        );
+        self::report_shop_erasure($result, is_array($shop) ? $shop : [], $left['shop'] ?? null);
+    }
+
+    /**
+     * Whether an export holds no more records than the erasure declared retained.
+     *
+     * The shop is judged apart, from what the token manager says about it.
+     *
+     * @param array|null $data The "data" of the export, null when it could not be read.
+     * @param array $counts Counts per collection of the erasure.
+     * @return bool
+     */
+    private static function only_retained_is_left(?array $data, array $counts): bool {
+        if ($data === null) {
+            return false;
+        }
+        unset($data['shop']);
+        foreach ($data as $collection => $records) {
+            if (!is_array($records) || count($records) > (int) ($counts[$collection]['retained'] ?? 0)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Report the shop from the answer of the token manager; without one it stays unsupported.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param array $shop The "shop" of the erasure answer.
+     * @param mixed $left Shop records of the follow-up export, null when it has none.
+     */
+    private static function report_shop_erasure(remote_privacy_result $result, array $shop, mixed $left): void {
+        $status = $shop['status'] ?? null;
+        if ($status === 'failed') {
+            $result->set(self::STORE_SHOP, remote_privacy_result::STATUS_FAILED, [], self::ERROR_SHOP);
+            return;
+        }
+        if ($status !== 'ok') {
+            return;
+        }
+        $anonymised = (int) ($shop['anonymised'] ?? 0);
+        $confirmation = null;
+        if ($left !== null) {
+            $confirmation = $left === []
+                ? remote_privacy_result::CONFIRMATION_CONFIRMED
+                : remote_privacy_result::CONFIRMATION_UNCONFIRMED;
+        }
+        $result->set(
+            self::STORE_SHOP,
+            $anonymised === 0 ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_ERASED,
+            ['anonymised' => $anonymised],
+            null,
+            $confirmation
+        );
+    }
+
+    /**
+     * Report the export of the token manager: counts per collection and the records, and the shop apart.
+     *
+     * @param remote_privacy_result $result Result to complete.
+     * @param array|null $response Answer of the export.
+     */
+    private static function report_token_manager_export(remote_privacy_result $result, ?array $response): void {
+        if (($response['status'] ?? null) !== 'exported' || !is_array($response['data'] ?? null)) {
+            $result->set(self::STORE_TOKEN_MANAGER, remote_privacy_result::STATUS_FAILED, [], 'unexpectedresponse');
+            return;
+        }
+        $records = $response['data'];
+        if (array_key_exists('shop', $records)) {
+            $shop = (array) $records['shop'];
+            unset($records['shop']);
             $result->set(
-                self::STORE_AI_SERVICES_CHAT,
-                remote_privacy_result::STATUS_UNSUPPORTED,
-                ['requestvia' => 'local_dttutor']
+                self::STORE_SHOP,
+                $shop === [] ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_EXPORTED,
+                ['records' => $shop]
             );
         }
+        $counts = array_map(static fn($items): int => count((array) $items), $records);
+        $result->set(
+            self::STORE_TOKEN_MANAGER,
+            array_sum($counts) === 0 ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_EXPORTED,
+            ['counts' => $counts, 'records' => $records]
+        );
+    }
 
-        foreach ([self::STORE_TOKEN_MANAGER, self::STORE_SHOP] as $store) {
-            $result->set($store, remote_privacy_result::STATUS_UNSUPPORTED, [
-                'requestvia' => self::REQUEST_VIA_SUPPORT,
-                'pseudonym' => $pseudonym,
-            ]);
-        }
-
-        return $result;
+    /**
+     * Whether an error is the answer of services that do not have the route yet.
+     *
+     * @param \Throwable $error Error of the client.
+     * @return bool
+     */
+    private static function is_missing_route(\Throwable $error): bool {
+        return $error instanceof \moodle_exception && $error->errorcode === 'httperror'
+            && in_array((int) $error->a, [404, 405], true);
     }
 
     /**
@@ -260,6 +534,11 @@ class remote_privacy {
             'threads' => (int) ($response['threads'] ?? 0),
             'threadids' => array_values(array_map('strval', (array) ($response['erased_thread_ids'] ?? []))),
         ];
+        foreach (self::COURSE_FILE_COUNTS as $count) {
+            if (isset($response[$count])) {
+                $detail[$count] = (int) $response[$count];
+            }
+        }
         $status = $detail['requests'] === 0 && $detail['threads'] === 0
             ? remote_privacy_result::STATUS_NOTHING
             : remote_privacy_result::STATUS_ERASED;
@@ -268,7 +547,10 @@ class remote_privacy {
         $confirmation = remote_privacy_result::CONFIRMATION_UNCONFIRMED;
         try {
             $left = self::send(self::SERVICE_COURSE, $client, self::PATH_COURSE_EXPORT, $body);
-            if (is_array($left) && ($left['status'] ?? null) === 'exported' && self::is_empty_export($left['data'] ?? null)) {
+            if (
+                empty($detail['files_failed']) && is_array($left) && ($left['status'] ?? null) === 'exported'
+                && self::is_empty_export($left['data'] ?? null)
+            ) {
                 $confirmation = remote_privacy_result::CONFIRMATION_CONFIRMED;
             }
         } catch (\Throwable $e) {

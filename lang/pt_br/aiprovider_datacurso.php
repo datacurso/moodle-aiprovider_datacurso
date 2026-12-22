@@ -46,6 +46,9 @@ $string['assigned'] = 'Atribuído';
 $string['chart_actions'] = 'Distribuição de créditos por serviço';
 $string['chart_tokens_by_day'] = 'Consumo de créditos por dia';
 $string['chart_tokens_by_month'] = 'Número de créditos consumidos por mês';
+$string['check_remote_privacy_pending'] = 'Exclusões remotas pendentes';
+$string['check_remote_privacy_pending_ok'] = 'Nenhuma exclusão de dados de usuário está aguardando chegar aos serviços da Datacurso.';
+$string['check_remote_privacy_pending_warning'] = '{$a} exclusão(ões) de dados de usuário ainda aguardam chegar aos serviços da Datacurso. Cada uma é repetida automaticamente; quando as tentativas se esgotam, é registrada como incompleta.';
 $string['cli_pseudonym_help'] = 'Exibe o pseudônimo pelo qual os serviços da Datacurso conhecem um usuário, para informá-lo em uma solicitação de exclusão ou exportação ao suporte da Datacurso. Ele é calculado a partir do id do usuário, portanto também funciona para usuários excluídos.
 
 Opções:
@@ -310,6 +313,7 @@ $string['registration_status'] = 'Último status';
 $string['registration_verified'] = 'Registro verificado';
 $string['registrationsettings'] = 'API de registro';
 $string['remainingtokens'] = 'Saldo restante';
+$string['remoteprivacypending'] = 'A exclusão remota não alcançou todos os armazenamentos; será repetida.';
 $string['reportspagetitle'] = 'Relatórios do provedor de IA Datacurso';
 $string['requestlimit_enable'] = 'Ativar o limite de solicitações';
 $string['requestlimit_limit'] = 'Solicitações por janela';

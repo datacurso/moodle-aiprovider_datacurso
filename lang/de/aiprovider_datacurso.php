@@ -46,6 +46,9 @@ $string['assigned'] = 'Zugewiesen';
 $string['chart_actions'] = 'Kreditverteilung nach Service';
 $string['chart_tokens_by_day'] = 'Kreditverbrauch nach Tag';
 $string['chart_tokens_by_month'] = 'Anzahl der pro Monat verbrauchten Kredite';
+$string['check_remote_privacy_pending'] = 'Ausstehende Remote-Löschungen';
+$string['check_remote_privacy_pending_ok'] = 'Keine Löschung von Nutzerdaten wartet darauf, die Datacurso-Dienste zu erreichen.';
+$string['check_remote_privacy_pending_warning'] = '{$a} Löschung(en) von Nutzerdaten haben die Datacurso-Dienste noch nicht erreicht. Jede wird automatisch wiederholt; sind die Versuche aufgebraucht, wird sie als unvollständig protokolliert.';
 $string['cli_pseudonym_help'] = 'Gibt das Pseudonym aus, unter dem die Datacurso-Dienste eine Person kennen, zur Angabe in einer Lösch- oder Exportanfrage an den Datacurso-Support. Es wird aus der Nutzer-ID berechnet und funktioniert daher auch für gelöschte Nutzer/innen.
 
 Optionen:
@@ -306,6 +309,7 @@ $string['registration_status'] = 'Letzter Status';
 $string['registration_verified'] = 'Registrierung verifiziert';
 $string['registrationsettings'] = 'Registrierungs-API';
 $string['remainingtokens'] = 'Verbleibendes Guthaben';
+$string['remoteprivacypending'] = 'Die Remote-Löschung hat nicht jeden Speicher erreicht; sie wird wiederholt.';
 $string['reportspagetitle'] = 'Berichte des Datacurso-KI-Anbieters';
 $string['requestlimit_enable'] = 'Anfragelimit aktivieren';
 $string['requestlimit_limit'] = 'Anfragen pro Zeitfenster';

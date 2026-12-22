@@ -46,6 +46,9 @@ $string['assigned'] = 'Attribué';
 $string['chart_actions'] = 'Distribution des crédits par service';
 $string['chart_tokens_by_day'] = 'Consommation de crédits par jour';
 $string['chart_tokens_by_month'] = 'Nombre de crédits consommés par mois';
+$string['check_remote_privacy_pending'] = 'Suppressions distantes en attente';
+$string['check_remote_privacy_pending_ok'] = 'Aucune suppression de données utilisateur n\'attend d\'atteindre les services Datacurso.';
+$string['check_remote_privacy_pending_warning'] = '{$a} suppression(s) de données utilisateur n\'ont pas encore atteint les services Datacurso. Chacune est relancée automatiquement ; lorsque les tentatives sont épuisées, elle est consignée comme incomplète.';
 $string['cli_pseudonym_help'] = 'Affiche le pseudonyme sous lequel les services Datacurso connaissent un utilisateur, à indiquer dans une demande d\'effacement ou d\'export adressée au support Datacurso. Il est calculé à partir de l\'identifiant de l\'utilisateur et fonctionne donc aussi pour les utilisateurs supprimés.
 
 Options :
@@ -304,6 +307,7 @@ $string['registration_status'] = 'Dernier statut';
 $string['registration_verified'] = 'Enregistrement vérifié';
 $string['registrationsettings'] = 'API d\'enregistrement';
 $string['remainingtokens'] = 'Solde restant';
+$string['remoteprivacypending'] = 'La suppression distante n\'a pas atteint tous les stockages ; elle sera relancée.';
 $string['reportspagetitle'] = 'Rapports du fournisseur d\'IA Datacurso';
 $string['requestlimit_enable'] = 'Activer la limite de requêtes';
 $string['requestlimit_limit'] = 'Requêtes par fenêtre';
