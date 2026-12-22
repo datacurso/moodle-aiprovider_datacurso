@@ -362,10 +362,12 @@ class remote_privacy {
 
         $detail = ['stores' => $counts];
         $left = null;
+        $shopexport = null;
         try {
             $export = self::send(self::SERVICE_TOKEN, $client, self::PATH_TM_EXPORT, $body);
             if (($export['status'] ?? null) === 'exported' && is_array($export['data'] ?? null)) {
                 $left = $export['data'];
+                $shopexport = $export['stores']['shop']['status'] ?? null;
             }
         } catch (\Throwable $e) {
             $detail['confirmationerror'] = request_audit::error_code($e);
@@ -386,11 +388,15 @@ class remote_privacy {
                 ? remote_privacy_result::CONFIRMATION_CONFIRMED
                 : remote_privacy_result::CONFIRMATION_UNCONFIRMED
         );
-        self::report_shop_erasure($result, is_array($shop) ? $shop : [], $left['shop'] ?? null);
+        $shopleft = $shopexport === 'failed' ? false : ($left['shop'] ?? null);
+        self::report_shop_erasure($result, is_array($shop) ? $shop : [], $shopleft);
     }
 
     /**
-     * Whether an export holds no more records than the erasure declared retained.
+     * Whether an export holds nothing but the records the erasure declared retained.
+     *
+     * Each record left must be flagged retained, and there cannot be more of them than declared. Fewer is fine: a
+     * window can end, and its counter expire, between the erasure and the export.
      *
      * The shop is judged apart, from what the token manager says about it.
      *
@@ -407,6 +413,11 @@ class remote_privacy {
             if (!is_array($records) || count($records) > (int) ($counts[$collection]['retained'] ?? 0)) {
                 return false;
             }
+            foreach ($records as $record) {
+                if (($record['retained'] ?? null) !== true) {
+                    return false;
+                }
+            }
         }
         return true;
     }
@@ -416,7 +427,7 @@ class remote_privacy {
      *
      * @param remote_privacy_result $result Result to complete.
      * @param array $shop The "shop" of the erasure answer.
-     * @param mixed $left Shop records of the follow-up export, null when it has none.
+     * @param mixed $left Shop records of the follow-up export, null when it has none, false when it could not read them.
      */
     private static function report_shop_erasure(remote_privacy_result $result, array $shop, mixed $left): void {
         $status = $shop['status'] ?? null;
@@ -455,9 +466,13 @@ class remote_privacy {
             return;
         }
         $records = $response['data'];
-        if (array_key_exists('shop', $records)) {
-            $shop = (array) $records['shop'];
-            unset($records['shop']);
+        $shop = (array) ($records['shop'] ?? []);
+        unset($records['shop']);
+        // The shop list is empty when the shop was not asked too: only its status says what it holds.
+        $shopstatus = $response['stores']['shop']['status'] ?? null;
+        if ($shopstatus === 'failed') {
+            $result->set(self::STORE_SHOP, remote_privacy_result::STATUS_FAILED, [], self::ERROR_SHOP);
+        } else if ($shopstatus === 'ok') {
             $result->set(
                 self::STORE_SHOP,
                 $shop === [] ? remote_privacy_result::STATUS_NOTHING : remote_privacy_result::STATUS_EXPORTED,

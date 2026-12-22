@@ -135,13 +135,14 @@ final class remote_privacy_test extends \advanced_testcase {
      * JSON answer of the token manager export route.
      *
      * @param array $data Records kept, by collection.
+     * @param array $stores Statuses of the stores.
      * @return string
      */
-    private static function tm_exported(array $data = []): string {
+    private static function tm_exported(array $data = [], array $stores = []): string {
         return json_encode(['status' => 'exported', 'data' => $data + [
             'ratelimit' => [], 'request_windows' => [], 'request_decisions' => [], 'request_log' => [],
             'consumption_records' => [],
-        ]]);
+        ], 'stores' => $stores]);
     }
 
     /**
@@ -406,25 +407,87 @@ final class remote_privacy_test extends \advanced_testcase {
     }
 
     /**
-     * What remains after an erasure is confirmed only when the service declared it retained.
+     * What remains after an erasure is confirmed only when it is flagged retained and was declared as such.
      */
     public function test_confirmation_ignores_what_the_service_declares_retained(): void {
-        $window = ['counter' => 'local_socialcert', 'count' => 1];
-        $retained = ['request_windows' => ['deleted' => 0, 'retained' => 1, 'retained_until' => 1900000000]];
+        $kept = ['counter' => 'local_socialcert', 'count' => 1, 'retained' => true, 'retained_until' => 1900000000];
+        $loose = ['retained' => false, 'retained_until' => null] + $kept;
+        $one = ['deleted' => 0, 'retained' => 1, 'retained_until' => 1900000000];
+        $erased = ['ratelimit' => $one, 'request_windows' => $one];
+        $confirmed = remote_privacy_result::CONFIRMATION_CONFIRMED;
+        $unconfirmed = remote_privacy_result::CONFIRMATION_UNCONFIRMED;
         $cases = [
-            [[$window], remote_privacy_result::CONFIRMATION_CONFIRMED],
-            [[$window, $window], remote_privacy_result::CONFIRMATION_UNCONFIRMED],
+            'both counters retained' => [['ratelimit' => [$kept], 'request_windows' => [$kept]], $confirmed],
+            'more than declared' => [['request_windows' => [$kept, $kept]], $unconfirmed],
+            'not flagged retained' => [['request_windows' => [$loose]], $unconfirmed],
+            'a collection that retains nothing' => [['consumption_records' => [$kept]], $unconfirmed],
         ];
-        foreach ($cases as [$left, $expected]) {
-            $this->servicescurl->enqueue(self::tm_erased($retained));
-            $this->servicescurl->enqueue(self::tm_exported(['request_windows' => $left]));
+        foreach ($cases as $name => [$left, $expected]) {
+            $this->servicescurl->enqueue(self::tm_erased($erased));
+            $this->servicescurl->enqueue(self::tm_exported($left));
             $result = $this->make_operation()->erase_pseudonym(
                 str_repeat('c', 32),
                 [remote_privacy::STORE_TOKEN_MANAGER],
                 false
             );
-            $this->assertSame($expected, $result->get(remote_privacy::STORE_TOKEN_MANAGER)['confirmation']);
+            $this->assertSame($expected, $result->get(remote_privacy::STORE_TOKEN_MANAGER)['confirmation'], $name);
         }
+    }
+
+    /**
+     * On export the shop status comes from "stores": the token manager sends an empty shop list even without a shop.
+     */
+    public function test_export_reports_the_shop_from_its_status(): void {
+        $record = ['fecha' => '2026-12-01', 'cantidad_tokens' => 3];
+        $cases = [
+            ['unsupported', [], remote_privacy_result::STATUS_UNSUPPORTED],
+            ['failed', [], remote_privacy_result::STATUS_FAILED],
+            ['ok', [], remote_privacy_result::STATUS_NOTHING],
+            ['ok', [$record], remote_privacy_result::STATUS_EXPORTED],
+        ];
+        $user = $this->getDataGenerator()->create_user();
+        foreach ($cases as [$status, $records, $expected]) {
+            foreach ([1, 2] as $unused) {
+                $this->coursecurl->enqueue(self::exported());
+            }
+            $this->servicescurl->enqueue(self::tm_exported(['shop' => $records], ['shop' => ['status' => $status]]));
+
+            $result = $this->make_operation()->export((int) $user->id);
+
+            $this->assertSame($expected, $result->get(remote_privacy::STORE_SHOP)['status'], $status);
+            $this->assertArrayNotHasKey('shop', $result->get(remote_privacy::STORE_TOKEN_MANAGER)['detail']['counts']);
+        }
+    }
+
+    /**
+     * A shop that could not be read after its erasure leaves the shop unconfirmed.
+     */
+    public function test_shop_is_unconfirmed_when_its_export_failed(): void {
+        $this->servicescurl->enqueue(self::tm_erased(['shop' => ['status' => 'ok', 'anonymised' => 1]]));
+        $this->servicescurl->enqueue(self::tm_exported(['shop' => []], ['shop' => ['status' => 'failed']]));
+
+        $result = $this->make_operation()->erase_pseudonym(str_repeat('f', 32), [remote_privacy::STORE_SHOP], false);
+
+        $this->assertSame(
+            remote_privacy_result::CONFIRMATION_UNCONFIRMED,
+            $result->get(remote_privacy::STORE_SHOP)['confirmation']
+        );
+    }
+
+    /**
+     * A rate limited call is a failure to retry, not a missing route.
+     */
+    public function test_a_rate_limited_token_manager_is_retried(): void {
+        $this->servicescurl->enqueue('{"detail":"privacy_rate_limited"}', 429);
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_TOKEN_MANAGER],
+            false
+        );
+        $this->resetDebugging();
+
+        $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $result->get_unhandled_stores());
     }
 
     /**
