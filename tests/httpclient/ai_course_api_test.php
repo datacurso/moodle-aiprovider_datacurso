@@ -93,6 +93,7 @@ final class ai_course_api_test extends \advanced_testcase {
             }
         };
         $services = new fake_curl();
+        $services->enqueue('{"exported":true,"sessions":[]}');
         $services->enqueue('{"status":"exported","data":{}}');
         $operation = new remote_privacy($factory, fn() => new fake_transport_client($services));
         $user = $this->getDataGenerator()->create_user();

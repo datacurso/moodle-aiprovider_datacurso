@@ -78,9 +78,12 @@ final class request_signer_test extends \advanced_testcase {
         $claims = $this->decode($headers['X-Datacurso-Token']);
 
         $this->assertSame(
-            ['iss', 'lh', 'sub', 'cmp', 'm', 'p', 'bh', 'rl', 'iat', 'exp', 'jti'],
+            ['iss', 'lh', 'sub', 'cmp', 'm', 'p', 'bh', 'rl', 'ver', 'svc', 'fu', 'iat', 'exp', 'jti'],
             array_keys($claims)
         );
+        $this->assertSame(2, $claims['ver'], 'The version is the integer 2.');
+        $this->assertSame('', $claims['svc'], 'Without the header the claim is empty.');
+        $this->assertSame('', $claims['fu']);
         $this->assertSame(\aiprovider_datacurso\httpclient\datacurso_api_base::get_site_uuid(), $claims['iss']);
         $this->assertSame(hash('sha256', self::LICENSE), $claims['lh']);
         $this->assertSame('abc', $claims['sub']);
@@ -235,5 +238,105 @@ final class request_signer_test extends \advanced_testcase {
         $text = implode("\n", $lines);
         $this->assertStringContainsString('X-Request-Id: ', $text);
         $this->assertStringNotContainsString('X-Datacurso-Token', $text);
+    }
+
+    /**
+     * The claims svc and fu carry the values the caller sends in X-Service-Id and X-Follow-Up-Of.
+     */
+    public function test_the_service_and_follow_up_headers_are_signed(): void {
+        $headers = request_signer::headers(
+            self::LICENSE,
+            'local_jedomi',
+            'POST',
+            '/x',
+            '{}',
+            '',
+            [],
+            null,
+            'local_jedomi',
+            'abc-123'
+        );
+        $claims = $this->decode($headers['X-Datacurso-Token']);
+
+        $this->assertSame('local_jedomi', $claims['svc']);
+        $this->assertSame('abc-123', $claims['fu']);
+    }
+
+    /**
+     * The claims of header lines, the headers the plugin sends with them included.
+     *
+     * @param string[] $lines Header lines.
+     * @return array{0: array, 1: array} Claims and header values by name.
+     */
+    private function claims_of_lines(array $lines): array {
+        $byname = [];
+        foreach ($lines as $line) {
+            [$name, $value] = explode(': ', $line, 2);
+            $byname[$name] = $value;
+        }
+        return [$this->decode($byname['X-Datacurso-Token']), $byname];
+    }
+
+    /**
+     * The AI tutor adds `X-Service-Id: local_dttutor` to its own request, so that is what its header lines sign.
+     */
+    public function test_header_lines_of_the_tutor_sign_the_service_it_declares(): void {
+        [$claims, $byname] = $this->claims_of_lines(
+            request_signer::header_lines(self::LICENSE, 'local_dttutor', 'POST', 'https://a.test/x', '{}', '', [])
+        );
+
+        $this->assertSame(2, $claims['ver']);
+        $this->assertSame('local_dttutor', $claims['svc']);
+        $this->assertSame('', $claims['fu']);
+        $this->assertArrayNotHasKey('X-Service-Id', $byname, 'The tutor sends it: it must not travel twice.');
+    }
+
+    /**
+     * A plugin that declares no service signs an empty one, and one that names its values gets them as headers too.
+     */
+    public function test_header_lines_send_the_service_and_follow_up_they_are_given(): void {
+        [$claims, $byname] = $this->claims_of_lines(
+            request_signer::header_lines(self::LICENSE, 'local_coursedynamicrules', 'GET', 'https://a.test/x', '', '', [])
+        );
+        $this->assertSame('', $claims['svc']);
+        $this->assertArrayNotHasKey('X-Service-Id', $byname);
+
+        [$claims, $byname] = $this->claims_of_lines(request_signer::header_lines(
+            self::LICENSE,
+            'local_jedomi',
+            'POST',
+            'https://a.test/x',
+            '{}',
+            '',
+            [],
+            'local_jedomi',
+            'abc-123'
+        ));
+        $this->assertSame('local_jedomi', $claims['svc']);
+        $this->assertSame('abc-123', $claims['fu']);
+        $this->assertSame('local_jedomi', $byname['X-Service-Id']);
+        $this->assertSame('abc-123', $byname['X-Follow-Up-Of']);
+    }
+
+    /**
+     * A value that could break out of its header line is neither sent nor signed.
+     */
+    public function test_header_lines_drop_a_value_that_is_not_an_identifier(): void {
+        [$claims, $byname] = $this->claims_of_lines(request_signer::header_lines(
+            self::LICENSE,
+            'local_jedomi',
+            'POST',
+            'https://a.test/x',
+            '{}',
+            '',
+            [],
+            "local_jedomi\r\nX-Injected: 1",
+            str_repeat('a', 65)
+        ));
+
+        $this->assertSame('', $claims['svc']);
+        $this->assertSame('', $claims['fu']);
+        $this->assertArrayNotHasKey('X-Service-Id', $byname);
+        $this->assertArrayNotHasKey('X-Follow-Up-Of', $byname);
     }
 }

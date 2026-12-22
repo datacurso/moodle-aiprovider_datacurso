@@ -16,6 +16,7 @@
 
 namespace aiprovider_datacurso\local;
 
+use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\httpclient\fake_curl;
 use aiprovider_datacurso\httpclient\fake_transport_client;
 use aiprovider_datacurso\task\erase_remote_privacy_task;
@@ -112,6 +113,25 @@ final class remote_privacy_test extends \advanced_testcase {
             'all_users' => false,
             'deleted_sessions' => $sessions,
             'deleted_messages' => $messages,
+        ]);
+    }
+
+    /**
+     * JSON answer of the chat export route.
+     *
+     * @param array $sessions Conversations returned.
+     * @param int $omitted Conversations this license cannot be shown to own.
+     * @return string
+     */
+    private static function chat_exported(array $sessions = [], int $omitted = 0): string {
+        return json_encode([
+            'exported' => true,
+            'site_id' => 'site',
+            'userid' => 'x',
+            'total_sessions' => count($sessions),
+            'total_messages' => array_sum(array_map(fn($session) => count($session['messages']), $sessions)),
+            'omitted_sessions' => $omitted,
+            'sessions' => $sessions,
         ]);
     }
 
@@ -450,6 +470,7 @@ final class remote_privacy_test extends \advanced_testcase {
             foreach ([1, 2] as $unused) {
                 $this->coursecurl->enqueue(self::exported());
             }
+            $this->servicescurl->enqueue(self::chat_exported());
             $this->servicescurl->enqueue(self::tm_exported(['shop' => $records], ['shop' => ['status' => $status]]));
 
             $result = $this->make_operation()->export((int) $user->id);
@@ -522,6 +543,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $record = ['service_id' => 'local_coursegen', 'tokensused' => 12];
         $this->coursecurl->enqueue(self::exported());
         $this->coursecurl->enqueue(self::exported());
+        $this->servicescurl->enqueue(self::chat_exported());
         $this->servicescurl->enqueue(self::tm_exported(['ratelimit' => [$record]]));
 
         $result = $this->make_operation()->export((int) $user->id);
@@ -565,7 +587,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertSame((int) $user->id, $data->userid);
         $this->assertSame([remote_privacy::STORE_TOKEN_MANAGER], $data->stores);
         $this->assertFalse($data->account_deleted);
-        $this->assertSame(10, $tasks[0]->get_attempts_available());
+        $this->assertSame(erase_remote_privacy_task::ATTEMPTS, $tasks[0]->get_attempts_available());
     }
 
     /**
@@ -598,13 +620,14 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertSame(remote_privacy_result::CONFIRMATION_UNCONFIRMED, $smartrules['confirmation']);
     }
     /**
-     * Exporting returns the course service data per plugin; the chat sessions have no export route.
+     * Exporting returns the course service data per plugin and never purges anything.
      */
     public function test_export_returns_the_course_service_data(): void {
         $user = $this->getDataGenerator()->create_user();
         $request = ['thread_id' => 't1', 'request_type' => 'course', 'status' => 'completed'];
         $this->coursecurl->enqueue(self::exported([$request]));
         $this->coursecurl->enqueue(self::exported());
+        $this->servicescurl->enqueue(self::chat_exported());
         $this->servicescurl->enqueue(self::tm_exported());
 
         $result = $this->make_operation()->export((int) $user->id);
@@ -617,10 +640,77 @@ final class remote_privacy_test extends \advanced_testcase {
             remote_privacy_result::STATUS_NOTHING,
             $result->get(remote_privacy::STORE_COURSE_SERVICE_SMARTRULES)['status']
         );
-        $chat = $result->get(remote_privacy::STORE_AI_SERVICES_CHAT);
-        $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $chat['status']);
         $this->assertSame([], $this->calls_to('/chat/sessions/purge'), 'Exporting never purges the chat sessions.');
         $this->assertSame('https://example.invalid/privacy/export', $this->coursecurl->calls[0]['url']);
+    }
+
+    /**
+     * The tutor conversations of the user are asked by site and pseudonym, and exported with their messages.
+     */
+    public function test_export_returns_the_tutor_conversations(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $pseudonym = outbound_privacy::pseudonymise_userid($user->id);
+        $session = ['session_id' => 's1', 'course_id' => '5', 'created_at' => 1790000000, 'messages' => [
+            ['role' => 'user', 'content' => 'What is a cell?'],
+            ['role' => 'assistant', 'content' => 'The unit of life.'],
+        ]];
+        $this->coursecurl->enqueue(self::exported());
+        $this->coursecurl->enqueue(self::exported());
+        $this->servicescurl->enqueue(self::chat_exported([$session]));
+        $this->servicescurl->enqueue(self::tm_exported());
+
+        $result = $this->make_operation()->export((int) $user->id);
+
+        $chat = $result->get(remote_privacy::STORE_AI_SERVICES_CHAT);
+        $this->assertSame(remote_privacy_result::STATUS_EXPORTED, $chat['status']);
+        $this->assertSame(['sessions' => 1, 'messages' => 2, 'omitted' => 0, 'records' => [$session]], $chat['detail']);
+        $calls = $this->calls_to('/chat/sessions/export');
+        $this->assertCount(1, $calls);
+        $body = json_decode($calls[0]['params'], true);
+        $this->assertSame($pseudonym, $body['userid']);
+        $this->assertSame(datacurso_api_base::get_site_uuid(), $body['site_id']);
+    }
+
+    /**
+     * A user without conversations has nothing; conversations of another license are only counted.
+     */
+    public function test_export_of_tutor_conversations_reports_nothing_and_the_omitted_ones(): void {
+        $user = $this->getDataGenerator()->create_user();
+        foreach ([[0, remote_privacy_result::STATUS_NOTHING], [2, remote_privacy_result::STATUS_EXPORTED]] as [$omitted, $status]) {
+            $this->servicescurl->calls = [];
+            $this->servicescurl->queue = [];
+            $this->servicescurl->enqueue(self::chat_exported([], $omitted));
+
+            $chat = $this->make_operation()->export((int) $user->id)->get(remote_privacy::STORE_AI_SERVICES_CHAT);
+            $this->resetDebugging();
+
+            $this->assertSame($status, $chat['status']);
+            $this->assertSame($omitted, $chat['detail']['omitted']);
+        }
+    }
+
+    /**
+     * Services without the export route leave the store unsupported; a broken or failed answer is a failure.
+     */
+    public function test_export_of_tutor_conversations_handles_older_and_failing_services(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $cases = [
+            ['{"detail":"Not Found"}', 404, remote_privacy_result::STATUS_UNSUPPORTED, null],
+            ['{"detail":"Method Not Allowed"}', 405, remote_privacy_result::STATUS_UNSUPPORTED, null],
+            ['{"exported":true}', 200, remote_privacy_result::STATUS_FAILED, 'unexpectedresponse'],
+            ['{"detail":"conversation_store_unavailable"}', 503, remote_privacy_result::STATUS_FAILED, 'httperror'],
+        ];
+        foreach ($cases as [$body, $code, $status, $error]) {
+            remote_privacy::reset_circuit_breaker();
+            $this->servicescurl->queue = [];
+            $this->servicescurl->enqueue($body, $code);
+
+            $chat = $this->make_operation()->export((int) $user->id)->get(remote_privacy::STORE_AI_SERVICES_CHAT);
+            $this->resetDebugging();
+
+            $this->assertSame($status, $chat['status'], "$code $body");
+            $this->assertSame($error, $chat['error'], "$code $body");
+        }
     }
 
     /**
@@ -772,6 +862,7 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertCount(4, $this->calls_to('/chat/sessions/purge'));
 
         // The export is held back the same way.
+        $this->servicescurl->enqueue(self::chat_exported());
         $this->servicescurl->enqueue(self::tm_exported());
         $result = $this->make_operation()->export((int) $second->id);
         $this->assertSame(
@@ -836,5 +927,113 @@ final class remote_privacy_test extends \advanced_testcase {
         $this->assertFalse($result->has_failures());
         $this->assertCount(6, $this->coursecurl->calls);
         $this->assertCount(3, $this->calls_to('/chat/sessions/purge'));
+    }
+
+    /**
+     * Files the course service could not delete leave the store pending, also on a retry that finds no thread left.
+     */
+    public function test_files_left_on_disk_keep_the_course_store_pending(): void {
+        $left = '{"status":"erased","requests":0,"threads":0,"erased_thread_ids":[],"files_failed":1}';
+        $this->coursecurl->enqueue($left);
+        $this->coursecurl->enqueue(self::exported());
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN],
+            false
+        );
+
+        $this->assertSame([remote_privacy::STORE_COURSE_SERVICE_COURSEGEN], $result->get_unhandled_stores());
+        $this->assertTrue($result->has_failures());
+        $item = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
+        $this->assertSame(remote_privacy_result::CONFIRMATION_UNCONFIRMED, $item['confirmation']);
+    }
+
+    /**
+     * Every privacy call to the course service is signed, and its body names the site as the service requires it: a
+     * lower case, hyphenated UUID equal to the one of the token. Both plugins, erase, export and a deleted account.
+     */
+    public function test_every_course_privacy_call_is_signed_and_names_the_site_in_the_body(): void {
+        set_config(site_config_secret::SECRET, str_repeat('ab', 32), 'aiprovider_datacurso');
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->queue_successful_erasure();
+        $this->make_operation()->erase($userid);
+        foreach ([1, 2] as $unused) {
+            $this->coursecurl->enqueue(self::exported());
+        }
+        $this->servicescurl->enqueue(self::chat_exported());
+        $this->servicescurl->enqueue(self::tm_exported());
+        $this->make_operation()->export($userid);
+        foreach ([1, 2] as $unused) {
+            $this->coursecurl->enqueue(self::erased(0, []));
+            $this->coursecurl->enqueue(self::exported());
+        }
+        $this->make_operation()->erase_pseudonym(str_repeat('d', 32), [
+            remote_privacy::STORE_COURSE_SERVICE_COURSEGEN,
+            remote_privacy::STORE_COURSE_SERVICE_SMARTRULES,
+        ], true);
+
+        $this->assertCount(10, $this->coursecurl->calls);
+        foreach ($this->coursecurl->calls as $call) {
+            $body = json_decode($call['params'], true);
+            $this->assertMatchesRegularExpression(
+                '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/',
+                $body['site_id']
+            );
+            $token = preg_grep('/^X-Datacurso-Token: /', $call['options']['CURLOPT_HTTPHEADER']);
+            $this->assertCount(1, $token, $call['url']);
+            $claims = json_decode(base64_decode(strtr(explode('.', reset($token))[1], '-_', '+/')), true);
+            $this->assertSame($body['site_id'], $claims['iss']);
+            $this->assertSame($body['userid'], $claims['sub']);
+            $this->assertSame(hash('sha256', $call['params']), $claims['bh']);
+        }
+    }
+
+    /**
+     * The answers of the course service to a privacy request it will not run, and the error each one is recorded with.
+     *
+     * @return array
+     */
+    public static function course_refusal_provider(): array {
+        $unsigned = '{"detail":"request_signature_invalid"}';
+        return [
+            'signature of a site not registered' => [false, $unsigned, 401, 'sitenotregistered'],
+            'signature of a registered site' => [true, $unsigned, 401, 'request_signature_invalid'],
+            'licence check unavailable' => [true, '{"detail":"License check unavailable"}', 503, 'httperror'],
+        ];
+    }
+
+    /**
+     * A refusal is a failure that stays pending, and its error says whether the site still has to be registered.
+     *
+     * @dataProvider course_refusal_provider
+     * @param bool $registered Whether the site registered its signing secret.
+     * @param string $body Body of the answer.
+     * @param int $status HTTP status of the answer.
+     * @param string $error Error code recorded.
+     */
+    public function test_a_refused_course_privacy_call_stays_pending(
+        bool $registered,
+        string $body,
+        int $status,
+        string $error
+    ): void {
+        set_config(site_config_secret::SECRET, str_repeat('ab', 32), 'aiprovider_datacurso');
+        if ($registered) {
+            site_config_secret::mark_registered('test-key');
+        }
+        $this->coursecurl->enqueue($body, $status);
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN],
+            false
+        );
+        $this->resetDebugging();
+
+        $item = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
+        $this->assertSame(remote_privacy_result::STATUS_FAILED, $item['status']);
+        $this->assertSame($error, $item['error']);
+        $this->assertSame([remote_privacy::STORE_COURSE_SERVICE_COURSEGEN], $result->get_unhandled_stores());
     }
 }

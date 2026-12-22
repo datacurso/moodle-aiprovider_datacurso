@@ -157,6 +157,45 @@ final class request_signing_test extends \advanced_testcase {
     }
 
     /**
+     * What the client sends in X-Service-Id and X-Follow-Up-Of is what its token signs, on every round of a flow.
+     */
+    public function test_the_service_and_follow_up_sent_are_the_ones_signed(): void {
+        $curl = new fake_curl();
+        foreach ([1, 2, 3] as $unused) {
+            $curl->enqueue('{"ok":true}');
+        }
+        $client = new fake_transport_client($curl, 'local_jedomi');
+
+        $client->request('POST', '/provider/chat/completions', []);
+        $client->set_service_id('local_jedomi')->request('POST', '/provider/chat/completions', []);
+        $first = $client->get_last_request();
+        $client->mark_follow_up_of($first)->request('POST', '/provider/chat/completions', []);
+
+        foreach ($curl->calls as $call) {
+            $lines = $call['options']['CURLOPT_HTTPHEADER'];
+            $claims = $this->decode($this->header_of($lines, 'X-Datacurso-Token'));
+            $this->assertSame(2, $claims['ver']);
+            $this->assertSame((string) $this->header_of($lines, 'X-Service-Id'), $claims['svc']);
+            $this->assertSame((string) $this->header_of($lines, 'X-Follow-Up-Of'), $claims['fu']);
+        }
+        $followup = $this->header_of($curl->calls[2]['options']['CURLOPT_HTTPHEADER'], 'X-Follow-Up-Of');
+        $this->assertSame($first['requestid'], $followup);
+    }
+
+    /**
+     * A value ending in a line break would split the headers: it is not sent.
+     */
+    public function test_a_service_id_with_a_trailing_line_break_is_not_sent(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        $client = new fake_transport_client($curl, 'local_jedomi');
+
+        $client->set_service_id("local_jedomi\n")->request('POST', '/provider/chat/completions', []);
+
+        $this->assertNull($this->header_of($curl->calls[0]['options']['CURLOPT_HTTPHEADER'], 'X-Service-Id'));
+    }
+
+    /**
      * A site that has no secret yet still identifies each request but sends no token.
      */
     public function test_a_site_without_a_secret_sends_no_token(): void {

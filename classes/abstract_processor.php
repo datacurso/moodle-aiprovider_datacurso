@@ -20,6 +20,7 @@ use aiprovider_datacurso\httpclient\datacurso_api_base;
 use aiprovider_datacurso\local\outbound_privacy;
 use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\request_signer;
+use aiprovider_datacurso\local\site_config_secret;
 use aiprovider_datacurso\local\service_refusal;
 use aiprovider_datacurso\local\transport_policy;
 use core\http_client;
@@ -175,7 +176,7 @@ abstract class abstract_processor extends process_base {
 
         // The body is encoded here, once, so the token signs exactly the bytes that are sent.
         $body = \GuzzleHttp\Utils::jsonEncode($this->build_request_body($userid));
-        $siteheaders = $this->get_site_headers();
+        $siteheaders = $this->get_site_headers($licensekey);
         $endpoint = $this->resolve_endpoint();
 
         try {
@@ -232,16 +233,19 @@ abstract class abstract_processor extends process_base {
      * Headers that tell the service which site makes the request.
      *
      * The text and image routes forward their body to the model, so the site travels in headers, which the plugins
-     * service reads (`X-Site-Id` and `X-Site-Url`) to find the limits the site registered.
+     * service reads (`X-Site-Id`, `X-Site-Url`) to find what the site registered. The site URL is sent only while the
+     * site has not registered its signing secret: after that the registered configuration holds it.
      *
+     * @param string $licensekey License key of the request.
      * @return array<string, string>
      */
-    private function get_site_headers(): array {
+    private function get_site_headers(string $licensekey): array {
         global $CFG;
-        return [
-            'X-Site-Id' => datacurso_api_base::get_site_uuid(),
-            'X-Site-Url' => $CFG->wwwroot,
-        ];
+        $headers = ['X-Site-Id' => datacurso_api_base::get_site_uuid()];
+        if (!site_config_secret::is_registered($licensekey)) {
+            $headers['X-Site-Url'] = $CFG->wwwroot;
+        }
+        return $headers;
     }
 
     /**

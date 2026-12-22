@@ -1,24 +1,56 @@
 ## [Unreleased]
 
 ### Added
+- **The AI tutor chat sessions are exported by the provider (`AIP-PRIV-001-R1`)**
+  `remote_privacy` calls `POST /chat/sessions/export` for the user on this site and adds the conversations to the data
+  export. It is a privacy route: no request limit, no credit limit headers, short timeouts. Services without it (404,
+  405) leave the store `unsupported`, as before. The same conversations are also in the export of the AI tutor. Backed
+  by `remote_privacy_test`, `privacy_remote_test` and `privacy_routes_test`.
 - **The token manager data is erased and exported by the provider (`AIP-PRIV-001-R1`)**
   `remote_privacy` calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the
   token manager, signed, with `{site_id, userid, scope: "user", account_deleted}`. The shop is reported from the same
   answer. An erasure is confirmed only when what remains was declared retained. Services without the routes (404, 405)
   leave both stores `unsupported`, as before. The export of a user has a section with the counts and records of the
   token manager. Backed by `remote_privacy_test`, `privacy_remote_test` and `privacy_provider_test`.
+- **A refused signature of the course service privacy routes is named (`AIP-PRIV-001-R1`)**
+  The course service runs an erasure or export only with a valid signature of the site and the `site_id` in the body,
+  which every privacy request of the provider carries. A refusal (401) on a site that has not registered its signing
+  secret is recorded as `sitenotregistered`; it, and an unavailable license check (503), stay pending and are retried.
+  Backed by `remote_privacy_test`.
+- **The token signs the counter and follow-up headers (signature version 2)**
+  Every token carries `ver` 2, `svc` and `fu`: the exact values sent in `X-Service-Id` and `X-Follow-Up-Of`, empty when
+  the header is not sent. The services count the messages of the AI tutor on their own counter and honour a follow-up
+  only when they are signed. `header_lines()` signs `local_dttutor` as the service the AI tutor declares, and takes both
+  values for other plugins. Backed by `request_signer_test` and `request_signing_test`.
+- **The help of the request limit no longer says it can be turned off**
+  The services apply their default limit, one request at a time included, when a site unticks **Enable request limit**;
+  only Datacurso support raises or removes a limit, and **One request at a time** can be turned off only while the limit
+  is ticked. The help texts and the README say so; the settings behave as before. Backed by `request_limit_help_test`.
+- **An erasure left unconfirmed is kept until the final report (`AIP-PRIV-001-R1`)**
+  The retry task remembers the stores erased without confirmation, also those of the data request that queued it, and
+  its final event and notice include them. The notice lists apart what was not erased and what was not confirmed.
+  Backed by `erase_remote_privacy_task_test`.
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
-  New adhoc task `erase_remote_privacy_task` (10 attempts), a status check that counts the pending ones, and `attempt`
-  and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the token manager with the
-  account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
+  New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
+  through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`
+  and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the course service, the AI
+  tutor chat sessions and the token manager, with the account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
 - **The privacy requests to the course service follow the URL of the site (`AIP-PRIV-001-R1`)**
   A client built without a URL now uses the course service URL the development settings of Course Creator AI configure,
   as the generation requests of Course Creator AI and Smart Rules AI do; without one the public service is used, as
   before. Backed by `ai_course_api_test`.
 - The course service counts of files removed are reported, and files it could not remove (`files_failed`) leave the
-  erasure unconfirmed. Backed by `remote_privacy_test`.
+  erasure unconfirmed and pending: the same erasure is sent again by the retry task until no file is left. Backed by
+  `remote_privacy_test` and `erase_remote_privacy_task_test`.
 
 ### Changed
+- **The site URL and the timezone only travel where they are used (`AIP-PRIV-001-R1`)**
+  The requests of the AI services carry no `timezone` (the CV and job matching routes included: it never changed their
+  answers), and no privacy route carries `site_url` or `timezone`. The course generation requests keep both. The site
+  URL reaches the token manager with the configuration of the site; once the site has registered it for its license, the
+  AI services requests and the text and image processors (`X-Site-Url`) stop sending it. Until then they keep sending
+  it, so the license check can still bind a free license to the site. Backed by `identity_minimisation_test`,
+  `jedomi_contract_test`, `process_site_headers_test` and `privacy_provider_test`.
 - **Smart Rules AI requests carry no site URL or timezone (`CDR-PRIV-001-R2`)**
   The shared transport leaves both out of the requests of `local_coursedynamicrules`; the site id, the pseudonym and the
   language are still sent, and every other component is unchanged. Backed by `datacurso_api_base_test`; the signature of
@@ -56,7 +88,7 @@ New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment;
 - **Moodle no longer counts requests (request limit v2)**
   The services hold the only request counter, reserved before the generation starts. `request_limiter`, `request_inflight`, `request_turn`, `request_use`, the refunds and the mark `mark_follow_up_of_counted_flow()` are removed, and `datacurso_api_base` and the core AI processors send every request. The limit settings, their form and consistency check, the signed registration of the limits and the translation of the refusals stay. The table `aiprovider_datacurso_reqlimit` stays, unused, with its privacy provider, until the update step of the next release drops it. The entries below that describe the counting in Moodle are superseded by this one.
 - **The request limit is on by default for every suite service (MindFree report 5, `SOCIALCERT-SEC-002-RESIDUAL-002` and `DTT-SEC-006-R1`)**
-  Until now the request limit existed only for Share Certificate AI and was off unless an administrator turned it on, so a user could send any number of simultaneous requests. Every suite service (`local_socialcert`, `local_datacurso_ratings`, `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `local_coursegen`, `local_coursedynamicrules`, `local_jedomi` and the provider's own Moodle AI actions) is now limited, and the limit is on when `ratelimit_{service}_requests_enable` was never stored, with the documented default of the new class `\aiprovider_datacurso\local\request_limit_defaults` (table in the README). An explicit choice still wins: a stored 0 turns the limit off and stored values replace the defaults one by one, so existing sites keep what they saved. Nothing errors when nothing is configured. `request_limiter::SUPPORTED_SERVICES` is removed; `is_supported()` now tells whether a counter has a default.
+  Until now the request limit existed only for Share Certificate AI and was off unless an administrator turned it on, so a user could send any number of simultaneous requests. Every suite service (`local_socialcert`, `local_datacurso_ratings`, `report_lifestory`, `local_forum_ai`, `local_assign_ai`, `local_dttutor`, `local_coursegen`, `local_coursedynamicrules`, `local_jedomi` and the provider's own Moodle AI actions) is now limited, and the limit is on when `ratelimit_{service}_requests_enable` was never stored, with the documented default of the new class `\aiprovider_datacurso\local\request_limit_defaults` (table in the README). An explicit choice still wins: stored values replace the defaults one by one, so existing sites keep what they saved (a stored 0 is kept too, but the services then apply their own default limit). Nothing errors when nothing is configured. `request_limiter::SUPPORTED_SERVICES` is removed; `is_supported()` now tells whether a counter has a default.
 - **Flows are counted by their start, not by every internal request**
   Course Creator AI counts only `/course/init` (courses) and `/activity/init` (activities, in the new counter `local_coursegen_activity`), Smart Rules AI only `/activity/init`, and Tutor AI only `/chat/start/v2`; the reads, polls, uploads, feedback and replies of a flow already started do not consume and are never refused. A plugin can mark, on its server side, the rounds that follow a counted request with `datacurso_api_base::mark_follow_up_of_counted_flow()` (used by Jedomi so a question with tool rounds costs one); the mark is honoured only when the user already has a counted request in the window, so it never opens a flow for free.
 - **`/activity/` belongs to the calling plugin**

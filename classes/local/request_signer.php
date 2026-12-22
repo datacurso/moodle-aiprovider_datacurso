@@ -24,8 +24,10 @@ use Firebase\JWT\JWT;
  *
  * The token is a JWT (HS256, always) in the header `X-Datacurso-Token`. Its key is the signing secret of the site (see
  * {@see site_config_secret}), taken as the UTF-8 text it is stored in. It binds the request to the site, the license,
- * the user, the plugin, the method, the path, the exact bytes of the body and the credit limit headers, and it lives 60
- * seconds. The services forward it to the token manager, which verifies it with the same secret; the secret itself
+ * the user, the plugin, the method, the path, the exact bytes of the body, the credit limit headers and the headers
+ * `X-Service-Id` and `X-Follow-Up-Of` (claims `svc` and `fu`, empty when the header is not sent; `ver` 2 says the token
+ * signs them), and it lives 60 seconds. The services
+ * forward it to the token manager, which verifies it with the same secret; the secret itself
  * never leaves the site and is never put in a claim, a header or a message.
  *
  * Every request also carries `X-Request-Id`: the `jti` of the token, so a retry of the same request is not counted
@@ -48,6 +50,21 @@ final class request_signer {
     /** @var int Seconds a token is valid. */
     public const LIFETIME = 60;
 
+    /** @var int Version of the token that signs X-Service-Id and X-Follow-Up-Of (claim `ver`). */
+    public const VERSION = 2;
+
+    /** @var string Header that declares the service of a request. */
+    public const HEADER_SERVICE_ID = 'X-Service-Id';
+
+    /** @var string Header that names the counted request a tool round follows. */
+    public const HEADER_FOLLOW_UP = 'X-Follow-Up-Of';
+
+    /**
+     * Plugins that add X-Service-Id to their own request, with their component as value, before asking for the header
+     * lines: header_lines() signs that value when the plugin does not name one.
+     */
+    private const SELF_DECLARED_SERVICES = ['local_dttutor'];
+
     /**
      * Headers that identify and sign a request.
      *
@@ -59,8 +76,10 @@ final class request_signer {
      * @param string $sub User as it travels in the body (the pseudonym), empty when there is none.
      * @param array $ratelimit Credit limit headers actually sent (`X-RateLimit-*`), name => value.
      * @param int|null $now Current time, for tests.
+     * @param string $serviceid Exact value sent in X-Service-Id, empty when the header is not sent.
+     * @param string $followupof Exact value sent in X-Follow-Up-Of, empty when the header is not sent.
      * @return array<string, string> Header name => value: `X-Request-Id` always, `X-Datacurso-Token` when the site
-     *         has a signing secret.
+     *         has a signing secret. The two headers above are not included: the caller sends them.
      */
     public static function headers(
         string $licensekey,
@@ -70,7 +89,9 @@ final class request_signer {
         string $body,
         string $sub,
         array $ratelimit,
-        ?int $now = null
+        ?int $now = null,
+        string $serviceid = '',
+        string $followupof = ''
     ): array {
         $secret = self::get_secret();
         if ($secret === null) {
@@ -88,6 +109,9 @@ final class request_signer {
             'p' => $path,
             'bh' => hash('sha256', $body),
             'rl' => self::limit_hash($ratelimit),
+            'ver' => self::VERSION,
+            'svc' => $serviceid,
+            'fu' => $followupof,
             'iat' => $now,
             'exp' => $now + self::LIFETIME,
             'jti' => $jti,
@@ -113,6 +137,10 @@ final class request_signer {
      * @param string $body Exact bytes of the body that is sent, empty when there is none.
      * @param string $sub User as it travels in the body (the pseudonym), empty when there is none.
      * @param string[] $ratelimitlines The `X-RateLimit-*` header lines that are sent with the request, if any.
+     * @param string|null $serviceid Service to declare: it is signed and its X-Service-Id line is returned, so the
+     *        caller must not add it. Null when the plugin names none here: the signed value is then the one the plugin
+     *        is known to send itself (see SELF_DECLARED_SERVICES), else empty.
+     * @param string $followupof Id of the counted request this one follows: signed and returned as X-Follow-Up-Of.
      * @return string[] Header lines (`Name: value`) to add to the request.
      */
     public static function header_lines(
@@ -122,7 +150,9 @@ final class request_signer {
         string $url,
         string $body,
         string $sub,
-        array $ratelimitlines
+        array $ratelimitlines,
+        ?string $serviceid = null,
+        string $followupof = ''
     ): array {
         $ratelimit = [];
         foreach ($ratelimitlines as $line) {
@@ -133,13 +163,61 @@ final class request_signer {
         }
         $query = parse_url($url, PHP_URL_QUERY);
         $path = (string) parse_url($url, PHP_URL_PATH) . ($query ? '?' . $query : '');
-        $signed = self::headers($licensekey, $component, $method, $path, $body, $sub, $ratelimit);
+        if ($serviceid !== null) {
+            $serviceid = self::header_identifier($serviceid);
+        }
+        $followupof = self::header_identifier($followupof);
+        $signedservice = $serviceid;
+        if ($signedservice === null) {
+            $signedservice = self::self_declared_service($component);
+        }
+        $signed = self::headers(
+            $licensekey,
+            $component,
+            $method,
+            $path,
+            $body,
+            $sub,
+            $ratelimit,
+            null,
+            $signedservice,
+            $followupof
+        );
+        // Only the values named by the caller are added: the ones it sends itself must not travel twice.
+        $declared = array_filter([self::HEADER_SERVICE_ID => (string) $serviceid, self::HEADER_FOLLOW_UP => $followupof]);
+        $signed = array_merge($signed, $declared);
 
         $lines = [];
         foreach ($signed as $name => $value) {
             $lines[] = $name . ': ' . $value;
         }
         return array_merge($lines, (new \aiprovider_datacurso\httpclient\plugin_identity($component))->get_headers());
+    }
+
+    /**
+     * A value that can travel in a header as an identifier: short, letters, digits and . _ - only; else empty.
+     *
+     * @param string $value Value a plugin passed.
+     * @return string
+     */
+    private static function header_identifier(string $value): string {
+        if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $value) !== 1) {
+            return '';
+        }
+        return $value;
+    }
+
+    /**
+     * The value of X-Service-Id a plugin sends on its own, empty for a plugin that sends none.
+     *
+     * @param string $component Plugin that makes the request.
+     * @return string
+     */
+    private static function self_declared_service(string $component): string {
+        if (in_array($component, self::SELF_DECLARED_SERVICES, true)) {
+            return $component;
+        }
+        return '';
     }
 
     /**

@@ -18,13 +18,17 @@ namespace aiprovider_datacurso\task;
 
 use aiprovider_datacurso\event\remote_privacy_incomplete;
 use aiprovider_datacurso\local\remote_privacy;
+use aiprovider_datacurso\local\remote_privacy_notice;
+use aiprovider_datacurso\local\remote_privacy_result;
 
 /**
  * Retries the remote erasure of a user's data that did not reach every store.
  *
- * The task data holds the pseudonym, the stores still pending and whether the account is deleted; the pseudonym is
- * kept nowhere else and goes with the task. Moodle retries a failed adhoc task with an increasing delay. After
- * the last attempt the task ends and the event remote_privacy_incomplete is logged as final.
+ * The task data holds the pseudonym, the stores still pending, the stores erased without confirmation and whether the
+ * account is deleted; the pseudonym is
+ * kept nowhere else and goes with the task. Moodle retries a failed adhoc task with a delay that doubles from one
+ * minute up to one day, so the attempts span a little over seven days. After the last one the task ends, the event
+ * remote_privacy_incomplete is logged as final and the site administrators are notified.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
@@ -32,7 +36,7 @@ use aiprovider_datacurso\local\remote_privacy;
  */
 class erase_remote_privacy_task extends \core\task\adhoc_task {
     /** @var int Attempts before the erasure is given up. */
-    public const ATTEMPTS = 10;
+    public const ATTEMPTS = 18;
 
     /**
      * Queue an erasure; the same pending erasure is queued once.
@@ -41,8 +45,15 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
      * @param int $userid Moodle id, to name the user in the event.
      * @param string[] $stores remote_privacy::STORE_* constants still pending.
      * @param bool $accountdeleted Whether the Moodle account is deleted.
+     * @param string[] $unconfirmed Stores already erased without confirmation, store => status.
      */
-    public static function queue(string $pseudonym, int $userid, array $stores, bool $accountdeleted): void {
+    public static function queue(
+        string $pseudonym,
+        int $userid,
+        array $stores,
+        bool $accountdeleted,
+        array $unconfirmed = []
+    ): void {
         $task = new self();
         $task->set_component('aiprovider_datacurso');
         $task->set_custom_data([
@@ -50,6 +61,7 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
             'userid' => $userid,
             'stores' => array_values($stores),
             'account_deleted' => $accountdeleted,
+            'unconfirmed' => $unconfirmed,
         ]);
         $task->set_attempts_available(self::ATTEMPTS);
         \core\task\manager::queue_adhoc_task($task, true);
@@ -66,16 +78,35 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
             (bool) $data->account_deleted
         );
         $pending = $result->get_unhandled_stores();
+        $unconfirmed = self::merge_unconfirmed((array) ($data->unconfirmed ?? []), $result);
         $left = $this->get_attempts_available();
 
         if ($pending !== [] && $left > 1) {
             $data->stores = $pending;
+            $data->unconfirmed = $unconfirmed;
             $this->set_custom_data($data);
             throw new \moodle_exception('remoteprivacypending', 'aiprovider_datacurso');
+        }
+        // What an earlier attempt left unconfirmed is part of the final report.
+        foreach ($unconfirmed as $store => $status) {
+            $result->set($store, $status, [], null, remote_privacy_result::CONFIRMATION_UNCONFIRMED);
         }
         if ($result->has_failures()) {
             $attempt = self::ATTEMPTS - $left + 1;
             remote_privacy_incomplete::create_from_result((int) $data->userid, $result, $attempt, true)->trigger();
+            remote_privacy_notice::send((int) $data->userid, $result);
         }
+    }
+
+    /**
+     * The stores left unconfirmed once an attempt is done: what it says about a store replaces what was known of it.
+     *
+     * @param string[] $known Stores unconfirmed before the attempt, store => status.
+     * @param remote_privacy_result $result Outcome of the attempt.
+     * @return array<string, string> Store name => status.
+     */
+    private static function merge_unconfirmed(array $known, remote_privacy_result $result): array {
+        $untouched = array_diff_key($known, $result->get_stores());
+        return array_merge($untouched, $result->get_unconfirmed_stores());
     }
 }

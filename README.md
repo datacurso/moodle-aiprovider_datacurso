@@ -226,7 +226,8 @@ reached first blocks the request:
 - **One request at a time.** A user can have only one counted request of a plugin in progress. The service refuses
   another one sent before the first finishes with "You already have a request in progress", before anything runs. It is
   **on by default** and each plugin's settings page has **One request at a time**; only the signed registration of the
-  site can turn it off. The turn is per user and plugin, so other users and other plugins are never blocked.
+  site can turn it off, and only while **Enable request limit** stays ticked. The turn is per user and plugin, so other
+  users and other plugins are never blocked.
 
   | Plugin | Default | What counts |
   |---|---|---|
@@ -249,15 +250,23 @@ reached first blocks the request:
   `SOCIALCERT-SEC-002-RESIDUAL-002` of the MindFree report 5). Flows that need many internal requests (a course, a
   conversation, a question with several rounds) are counted once, when they start, so a limit never cuts a flow in half.
 
-  **Change or turn it off.** On the settings page of each plugin (`Reports > Datacurso AI reports`, **Plugins** tab,
-  **Settings**), section **Request limit**: change the number and the window, or untick **Enable request limit** to turn
-  it off. The page always shows the value that applies. Until a choice is saved the default applies; a saved choice
-  (including "off") is never replaced by a later default. The same values live in the config names
-  `ratelimit_<service>_requests_enable|limit|window` of `aiprovider_datacurso`.
+  **Change it.** On the settings page of each plugin (`Reports > Datacurso AI reports`, **Plugins** tab,
+  **Settings**), section **Request limit**: change the number and the window. A site can only make a limit stricter than
+  the default of the services. Unticking **Enable request limit** does not remove the limit: the services then apply
+  their default, one request at a time included. Only Datacurso support can raise or remove a limit. The page always
+  shows the value that applies. Until a choice is saved the default applies; a saved choice is never replaced by a later
+  default. The same values live in the config names `ratelimit_<service>_requests_enable|limit|window` of
+  `aiprovider_datacurso`.
 
   **The Moodle AI actions** (text, summaries, images) refuse with the same limit message in the response of the action
   (`errorcode` 403 and the text with the retry time). Moodle 4.5 shows its own generic error in the editor and the course
   assistant and ignores that text; the provider cannot change that.
+
+  **Signed headers (signature version 2).** The token in `X-Datacurso-Token` carries `ver` 2 and signs the exact values
+  of `X-Service-Id` (claim `svc`) and `X-Follow-Up-Of` (claim `fu`), empty when the header is not sent. A value that
+  differs from the signed one is refused. A plugin with its own HTTP client passes them to
+  `request_signer::header_lines()`, which returns both header lines; for `local_dttutor`, which adds `X-Service-Id`
+  itself, that value is signed without passing it.
 
   **For plugin developers.** A refusal is a `\aiprovider_datacurso\local\request_limit_exceeded` exception (a
   `moodle_exception` with the error code `error_ratelimit_exceeded`), raised before anything is sent; its `resetat`
@@ -338,7 +347,7 @@ Every request to a Datacurso service travels over HTTPS with the certificate cha
 redirect answer is never followed, because it would hand the license key and the content to another host: the request
 fails instead. Requests to the AI services give up after 300 seconds, file downloads after 300 seconds and requests to
 the shop after 30 seconds; opening the connection may take up to 30 seconds. The privacy routes (`/privacy/erase`,
-`/privacy/export` and `/chat/sessions/purge`) give up sooner, after 20 seconds, with 5 seconds to open the connection,
+`/privacy/export`, `/chat/sessions/purge` and `/chat/sessions/export`) give up sooner, after 20 seconds, with 5 seconds to open the connection,
 because they run inside user deletions that the data privacy tool makes for many users in one cron run.
 
 Developers who run the services locally over plain HTTP can allow it by adding this line to `config.php`:
@@ -378,9 +387,11 @@ manager (`POST /site-config`) in a way it can verify:
 
 ### What the services receive about the site and the user
 
-The requests of the AI services and course service clients carry `site_id`, `site_url`, `userid` and `lang`. The course
-service also receives the user's `timezone`; the AI services receive it only on the CV and job matching routes, which use
-it.
+The requests of the AI services and course service clients carry `site_id`, `userid` and `lang`. The course service
+also receives `site_url` and the user's `timezone` on its generation routes; the AI services never receive the
+timezone, and no privacy route carries either one. The site URL reaches the token manager with the configuration of the
+site, so the AI services (and the text and image processors, in `X-Site-Url` next to `X-Site-Id`) send it only while the
+site has not registered that configuration for its license: without it a free license could only be bound by site id.
 
 ### How the user pseudonym is computed
 
@@ -406,8 +417,8 @@ every remote call is recorded with the event `external_request_completed` descri
 
 | Store | What it keeps per pseudonym | Erase and export | Retention |
 | --- | --- | --- | --- |
-| Course service (course-ai-v2) | The generation requests of `local_coursegen` and `local_coursedynamicrules` | Automatic. The provider calls `POST /api/v1/privacy/erase` and `POST /api/v1/privacy/export` once per plugin, by site, pseudonym and scope `user`. An erasure is confirmed by a follow-up export that must come back empty. The service only reaches data created with the license key of the request | Purged after 30 days by default |
-| AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. There is no export by user: the sessions can only be read by session id, which the AI tutor holds | 7 days from the last use of the session |
+| Course service (course-ai-v2) | The generation requests of `local_coursegen` and `local_coursedynamicrules` | Automatic. The provider calls `POST /api/v1/privacy/erase` and `POST /api/v1/privacy/export` once per plugin, by site, pseudonym and scope `user`. An erasure is confirmed by a follow-up export that must come back empty. The service runs them only with a valid signature of the site and only reaches data created with the license key of the request. On a site that has not registered its signing secret yet the call is refused: the store reports `sitenotregistered` and stays pending | Purged after 30 days by default |
+| AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. Export automatic: `POST /chat/sessions/export` returns the conversations opened with the license key of the request, and only counts the others. Services without that route leave the export `unsupported`. The same conversations are also in the export of the AI tutor, so a data export can hold them twice | 7 days from the last use of the session |
 | Token manager | The credit and request limit counters and the consumption records (see below) | Automatic. The provider calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the token manager, with the body `{site_id, userid, scope: "user", account_deleted}` signed for that pseudonym. An erasure is confirmed by a follow-up export that may only hold the records declared retained | See below |
 | Shop | The credit consumption ledger (service, action, credits, balance and date) | Through the token manager, where the shop supports it (off by default in the service); otherwise requested from Datacurso support with the pseudonym | While the license exists |
 
@@ -420,13 +431,16 @@ the secret is not created), when the provider is disabled or when there is no li
 do not check the credit limit of the user on them. The AI services still check the license before the purge: a license without
 balance or with an inactive subscription is refused there, and the store then reports `failed`.
 
-**Retry.** When a store of an erasure ends `failed` or `skipped`, the adhoc task
+**Retry.** When a store of an erasure ends `failed` or `skipped`, or a course service store still holds files of the
+user (`files_failed` above 0), the adhoc task
 `\aiprovider_datacurso\task\erase_remote_privacy_task` is queued with the pseudonym, the Moodle user id, the pending
-stores and the account flag, and Moodle retries it with an increasing delay, up to 10 attempts. After the last one the
+stores and the account flag, and Moodle retries it with an increasing delay, up to 18 attempts (a little over seven days).
+Site administrators are notified when the erasure is given up. After the last one the
 task ends (the pseudonym goes with it) and the event `remote_privacy_incomplete` is logged with `final = 1`. The status
 check "Remote erasures pending" (`Site administration > Reports > System status`) counts the tasks still waiting.
 
-**Deleted accounts.** Deleting a Moodle user also queues an erasure of the token manager with `account_deleted: true`,
+**Deleted accounts.** Deleting a Moodle user, with or without a data request, also queues an erasure of the course
+service, the AI tutor chat sessions and the token manager (with the shop), with `account_deleted: true`,
 so that the counters of a window still open are erased too. While the account exists they are retained until their
 window ends, so that erasing never gives a new quota.
 
@@ -465,8 +479,8 @@ $incomplete = $result->has_failures(); // A store failed, was skipped or is unco
 
 The other routes of the AI services do not store the data they receive.
 
-Smart Rules AI (`local_coursedynamicrules`) requests leave out the site URL and the timezone; every other component
-sends them as before.
+Smart Rules AI (`local_coursedynamicrules`) requests leave out the site URL and the timezone too; which other
+requests carry them is described under "What the services receive about the site and the user".
 
 The pseudonym of a user is deterministic and the site secret is never rotated, so the site can always recompute it,
 even after the user is deleted, and give Datacurso the exact value for a manual erasure or export request. There are
@@ -533,7 +547,7 @@ They are not sent by:
 - The download of a generated image by the image processor.
 - The chat stream that the browser opens directly to the AI services.
 - Requests of the AI services client on paths with no mapped service, such as `/cv/` and `/jobmatch/`.
-- The privacy routes `/privacy/erase`, `/privacy/export` and `/chat/sessions/purge`, so an erasure or export is never
+- The privacy routes `/privacy/erase`, `/privacy/export`, `/chat/sessions/purge` and `/chat/sessions/export`, so an erasure or export is never
   refused because the user used up a limit. They are not counted by the request limit either.
 
 ### Retention and location

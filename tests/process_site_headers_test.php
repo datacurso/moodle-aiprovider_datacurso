@@ -107,13 +107,38 @@ final class process_site_headers_test extends \advanced_testcase {
     }
 
     /**
-     * Every processor tells the service which site makes the request, in the headers the plugins service reads for
-     * calls whose body does not carry it (and never inside the body, which is forwarded to the model).
+     * Every processor tells the service which site makes the request by its id, in the header the plugins service reads
+     * for calls whose body does not carry it (and never inside the body, which is forwarded to the model). The site URL
+     * is not sent once the site has registered.
      *
      * @dataProvider actions_provider
      * @param string $name Which action.
      */
     public function test_the_request_carries_the_site_headers(string $name): void {
+        $body = '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}';
+        if ($name === 'image') {
+            $body = '{"data":[]}';
+        }
+        $this->mock_http([new Response(200, [], $body)]);
+        \aiprovider_datacurso\local\site_config_secret::mark_registered('test-key');
+
+        $this->run_action($name);
+        $this->resetDebugging();
+
+        $this->assertNotNull($this->captured);
+        $this->assertSame(datacurso_api_base::get_site_uuid(), $this->captured->getHeaderLine('X-Site-Id'));
+        $this->assertFalse($this->captured->hasHeader('X-Site-Url'));
+        $body = json_decode((string) $this->captured->getBody(), true);
+        $this->assertArrayNotHasKey('site_url', $body);
+    }
+
+    /**
+     * A site that has not registered still sends its URL, which the license check of the service needs.
+     *
+     * @dataProvider actions_provider
+     * @param string $name Which action.
+     */
+    public function test_an_unregistered_site_sends_its_url_in_a_header(string $name): void {
         global $CFG;
         $body = '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}';
         if ($name === 'image') {
@@ -124,11 +149,8 @@ final class process_site_headers_test extends \advanced_testcase {
         $this->run_action($name);
         $this->resetDebugging();
 
-        $this->assertNotNull($this->captured);
-        $this->assertSame(datacurso_api_base::get_site_uuid(), $this->captured->getHeaderLine('X-Site-Id'));
         $this->assertSame($CFG->wwwroot, $this->captured->getHeaderLine('X-Site-Url'));
-        $body = json_decode((string) $this->captured->getBody(), true);
-        $this->assertArrayNotHasKey('site_url', $body);
+        $this->assertArrayNotHasKey('site_url', json_decode((string) $this->captured->getBody(), true));
     }
 
     /**

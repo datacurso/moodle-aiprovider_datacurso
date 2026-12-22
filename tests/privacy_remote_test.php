@@ -153,6 +153,9 @@ final class privacy_remote_test extends provider_testcase {
             'data' => ['requests' => [$request], 'token_usage' => [], 'threads' => []]]));
         $curl->enqueue('{"detail":"boom"}', 500);
         $servicescurl = new fake_curl();
+        $session = ['session_id' => 's1', 'course_id' => '5', 'created_at' => 1790000000,
+            'messages' => [['role' => 'user', 'content' => 'Hello']]];
+        $servicescurl->enqueue(json_encode(['exported' => true, 'sessions' => [$session], 'omitted_sessions' => 0]));
         $servicescurl->enqueue(json_encode(['status' => 'exported', 'data' => ['ratelimit' => [['tokensused' => 5]]]]));
         \core\di::set(remote_privacy::class, new remote_privacy(
             fn() => new fake_transport_client($curl, 'aiprovider_datacurso'),
@@ -177,11 +180,11 @@ final class privacy_remote_test extends provider_testcase {
         $this->assertSame(remote_privacy_result::STATUS_EXPORTED, $tokenmanager->status);
         $this->assertSame(['ratelimit' => 1], $tokenmanager->detail['counts']);
         $this->assertSame([['tokensused' => 5]], $tokenmanager->detail['records']['ratelimit']);
-        $unsupported = [remote_privacy::STORE_AI_SERVICES_CHAT, remote_privacy::STORE_SHOP];
-        foreach ($unsupported as $store) {
-            $item = $writer->get_data(array_merge($base, [$store]));
-            $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $item->status, $store);
-        }
+        $chat = $writer->get_data(array_merge($base, [remote_privacy::STORE_AI_SERVICES_CHAT]));
+        $this->assertSame(remote_privacy_result::STATUS_EXPORTED, $chat->status);
+        $this->assertSame([$session], $chat->detail['records']);
+        $shop = $writer->get_data(array_merge($base, [remote_privacy::STORE_SHOP]));
+        $this->assertSame(remote_privacy_result::STATUS_UNSUPPORTED, $shop->status);
     }
 
     /**
