@@ -45,7 +45,7 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
      * @param int $userid Moodle id, to name the user in the event.
      * @param string[] $stores remote_privacy::STORE_* constants still pending.
      * @param bool $accountdeleted Whether the Moodle account is deleted.
-     * @param array<string, string> $unconfirmed Stores already erased without confirmation, store => status.
+     * @param string[] $unconfirmed Stores already erased without confirmation, store => status.
      */
     public static function queue(
         string $pseudonym,
@@ -101,7 +101,7 @@ class erase_remote_privacy_task extends \core\task\adhoc_task {
     /**
      * The stores left unconfirmed once an attempt is done: what it says about a store replaces what was known of it.
      *
-     * @param array<string, string> $known Stores unconfirmed before the attempt, store => status.
+     * @param string[] $known Stores unconfirmed before the attempt, store => status.
      * @param remote_privacy_result $result Outcome of the attempt.
      * @return array<string, string> Store name => status.
      */
