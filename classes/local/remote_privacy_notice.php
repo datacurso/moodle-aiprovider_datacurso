@@ -19,8 +19,9 @@ namespace aiprovider_datacurso\local;
 /**
  * Tells the site administrators that a remote erasure was given up.
  *
- * The notification names the user by Moodle id the stores not erased by name and, apart, those erased without confirmation. It never carries the pseudonym or anything a
- * service answered: the administrator prints the pseudonym with cli/pseudonym.php when support asks for it.
+ * The notification names the user by Moodle id, then the stores not erased and, apart, those erased without
+ * confirmation. It never carries the pseudonym or anything a service answered: the administrator prints the pseudonym
+ * with cli/pseudonym.php when support asks for it.
  *
  * @package    aiprovider_datacurso
  * @copyright  2026 Datacurso
