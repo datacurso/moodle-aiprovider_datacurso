@@ -48,6 +48,19 @@ class datacurso_api_base {
         request_audit::CLIENT_AI_SERVICES => ['/cv/', '/jobmatch/'],
     ];
 
+    /**
+     * Identity fields each component leaves out of its requests; a component not listed sends them all.
+     *
+     * Smart Rules AI runs from scheduled tasks and needs neither the site URL nor a timezone: the site id, the
+     * pseudonym and the language are enough.
+     */
+    private const OMITTED_IDENTITY_FIELDS = [
+        'local_coursedynamicrules' => ['site_url', 'timezone'],
+    ];
+
+    /** @var bool True when the body of the requests travels exactly as the caller gave it. */
+    private bool $bodyasgiven = false;
+
     /** @var string $baseurl The base URL for Datacurso API requests */
     protected $baseurl;
 
@@ -206,6 +219,19 @@ class datacurso_api_base {
      */
     private static function is_safe_id(mixed $value): bool {
         return is_string($value) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $value) === 1;
+    }
+
+    /**
+     * Send the body of the next requests exactly as given, without the identity fields.
+     *
+     * For routes whose body is fixed by their contract, such as the privacy routes of the token manager. The request
+     * keeps its headers and signature.
+     *
+     * @return static
+     */
+    public function send_bodies_as_given(): static {
+        $this->bodyasgiven = true;
+        return $this;
     }
 
     /**
@@ -532,9 +558,12 @@ class datacurso_api_base {
         if ($this->sends_timezone($path)) {
             $defaultpayload['timezone'] = \core_date::get_user_timezone();
         }
-        if (!$this->adds_identity_fields($path)) {
+        if ($this->bodyasgiven || !$this->adds_identity_fields($path)) {
             $defaultpayload = [];
         }
+        // What a component must not send is removed from the body, whoever put it there.
+        $omitted = array_flip(self::OMITTED_IDENTITY_FIELDS[$this->pluginidentity->get_component() ?? ''] ?? []);
+        $defaultpayload = array_diff_key($defaultpayload, $omitted);
         // Every request is signed over what is really sent (see request_signer): the body is the exact JSON of a
         // POST; the query is the one cURL appends to a GET; the body of a PUT is JSON too; a multipart
         // upload is not known byte for byte before cURL builds it, so it is signed as empty (the services accept that only
@@ -549,7 +578,7 @@ class datacurso_api_base {
                 $response = $curl->get($url, $payload, $options);
                 break;
             case 'POST':
-                $payload = array_merge($payload, $defaultpayload);
+                $payload = array_merge(array_diff_key($payload, $omitted), $defaultpayload);
                 $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
                 $options['CURLOPT_HTTPHEADER'] = array_merge(
                     $options['CURLOPT_HTTPHEADER'],
@@ -560,7 +589,7 @@ class datacurso_api_base {
                 break;
             case 'PUT':
                 // Sent as JSON, like a POST, so the token signs the real bytes of the body.
-                $payload = array_merge($payload, $defaultpayload);
+                $payload = array_merge(array_diff_key($payload, $omitted), $defaultpayload);
                 $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
                 $options['CURLOPT_HTTPHEADER'] = array_merge(
                     $options['CURLOPT_HTTPHEADER'],
@@ -576,7 +605,7 @@ class datacurso_api_base {
                 $response = $curl->delete($url, $payload, $options);
                 break;
             case 'UPLOAD':
-                $payload = array_merge($payload, $defaultpayload);
+                $payload = array_merge(array_diff_key($payload, $omitted), $defaultpayload);
                 $options['CURLOPT_HTTPHEADER'] = array_merge(
                     $options['CURLOPT_HTTPHEADER'],
                     $this->get_signature_headers('UPLOAD', $url, '', $payload, $ratelimit)

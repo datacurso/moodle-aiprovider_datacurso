@@ -16,6 +16,8 @@
 
 namespace aiprovider_datacurso\local;
 
+use aiprovider_datacurso\task\erase_remote_privacy_task;
+
 /**
  * The single shared source of the user pseudonym sent to the Datacurso services.
  *
@@ -225,6 +227,7 @@ final class outbound_privacy {
 
         $DB->set_field('aiprovider_datacurso_consumption', 'userid', 0, ['userid' => $event->objectid]);
 
+        $hadsecret = self::has_pseudonym_secret();
         $token = self::pseudonymise_userid($event->objectid);
 
         \cache::make('aiprovider_datacurso', self::CACHE_AREA)->delete($token);
@@ -232,6 +235,17 @@ final class outbound_privacy {
             unset(self::$map[$token]);
         }
         self::$unresolved[$token] = true;
+
+        // Ask the token manager to drop what it keeps of an account that is gone, counters included. Queued, so a
+        // bulk deletion never waits for a service; nothing was ever sent without a secret and a license key.
+        if (!$hadsecret || empty(get_config('aiprovider_datacurso', 'licensekey'))) {
+            return;
+        }
+        try {
+            erase_remote_privacy_task::queue($token, (int) $event->objectid, [remote_privacy::STORE_TOKEN_MANAGER], true);
+        } catch (\Throwable $e) {
+            debugging('The remote erasure could not be queued: ' . get_class($e), DEBUG_DEVELOPER);
+        }
     }
 
     /**

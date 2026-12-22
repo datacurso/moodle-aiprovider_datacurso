@@ -32,6 +32,8 @@ use aiprovider_datacurso\local\remote_privacy_result;
  *
  *      - string operation: erase or export.
  *      - array stores: per store, ['status' => string, 'error' => ?string, 'confirmation' => ?string].
+ *      - int attempt: attempt of the retry task that logged it, 0 when it is the data request itself.
+ *      - int final: 1 when no other attempt will be made, else 0.
  * }
  *
  * @package    aiprovider_datacurso
@@ -47,9 +49,16 @@ class remote_privacy_incomplete extends \core\event\base {
      *
      * @param int $userid Moodle id of the user whose data it is; the user may already be deleted.
      * @param remote_privacy_result $result Outcome of the operation.
+     * @param int $attempt Attempt of the retry task, 0 when it is the data request itself.
+     * @param bool $final Whether no other attempt will be made.
      * @return self
      */
-    public static function create_from_result(int $userid, remote_privacy_result $result): self {
+    public static function create_from_result(
+        int $userid,
+        remote_privacy_result $result,
+        int $attempt = 0,
+        bool $final = false
+    ): self {
         $stores = [];
         foreach ($result->get_stores() as $store => $outcome) {
             $stores[$store] = [
@@ -61,7 +70,12 @@ class remote_privacy_incomplete extends \core\event\base {
         return self::create([
             'context' => \context_system::instance(),
             'relateduserid' => $userid,
-            'other' => ['operation' => $result->get_operation(), 'stores' => $stores],
+            'other' => [
+                'operation' => $result->get_operation(),
+                'stores' => $stores,
+                'attempt' => $attempt,
+                'final' => (int) $final,
+            ],
         ]);
     }
 
@@ -101,8 +115,9 @@ class remote_privacy_incomplete extends \core\event\base {
             throw new \coding_exception('The relateduserid must be set.');
         }
         $other = is_array($this->other) ? $this->other : [];
-        if (array_diff(array_keys($other), ['operation', 'stores']) || !isset($other['operation'], $other['stores'])) {
-            throw new \coding_exception('The other data must hold exactly operation and stores.');
+        $allowed = ['operation', 'stores', 'attempt', 'final'];
+        if (array_diff(array_keys($other), $allowed) || !isset($other['operation'], $other['stores'])) {
+            throw new \coding_exception('The other data must hold operation, stores, attempt and final only.');
         }
         $operations = [remote_privacy_result::OPERATION_ERASE, remote_privacy_result::OPERATION_EXPORT];
         if (!in_array($other['operation'], $operations, true) || !is_array($other['stores'])) {

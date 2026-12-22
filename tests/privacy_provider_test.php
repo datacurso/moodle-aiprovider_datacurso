@@ -22,6 +22,11 @@ use core_privacy\local\metadata\types\external_location;
 use core_privacy\tests\provider_testcase;
 use aiprovider_datacurso\privacy\provider;
 
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/ai/provider/datacurso/tests/fixtures/fake_transport_client.php');
+
 /**
  * Privacy provider tests for Datacurso AI provider.
  *
@@ -139,7 +144,7 @@ final class privacy_provider_test extends provider_testcase {
 
         $this->assertArrayHasKey('datacurso_token_manager', $locations);
         $this->assertSame(
-            ['licensekey', 'site_id', 'userid', 'service_id', 'ratelimit', 'consumption', 'siteconfig'],
+            ['licensekey', 'site_id', 'site_url', 'userid', 'service_id', 'ratelimit', 'consumption', 'siteconfig'],
             array_keys($locations['datacurso_token_manager']->get_privacy_fields())
         );
     }
@@ -283,5 +288,87 @@ final class privacy_provider_test extends provider_testcase {
         unset_config('pseudonym_secret', 'aiprovider_datacurso');
         $user = $this->getDataGenerator()->create_user();
         $this->assertCount(0, provider::get_contexts_for_userid($user->id));
+    }
+
+    /**
+     * The export of a user has a section for the token manager with the counts and the records.
+     */
+    public function test_export_has_a_token_manager_section(): void {
+        \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
+        set_config('licensekey', 'test-key', 'aiprovider_datacurso');
+        local\outbound_privacy::get_pseudonym_secret();
+        $user = $this->getDataGenerator()->create_user();
+        $course = new httpclient\fake_curl();
+        foreach ([1, 2] as $unused) {
+            $course->enqueue('{"status":"exported","data":{"requests":[],"token_usage":[],"threads":[]}}');
+        }
+        $services = new httpclient\fake_curl();
+        $services->enqueue('{"status":"exported","data":{"request_log":[{"status":"invalid"}],"ratelimit":[]}}');
+        \core\di::set(local\remote_privacy::class, new local\remote_privacy(
+            fn() => new httpclient\fake_transport_client($course, 'aiprovider_datacurso'),
+            fn() => new httpclient\fake_transport_client($services)
+        ));
+
+        $this->export_all_data_for_user((int) $user->id, 'aiprovider_datacurso');
+
+        $section = \core_privacy\local\request\writer::with_context(\context_user::instance($user->id))->get_data([
+            get_string('privacy:metadata:aiprovider_datacurso', 'aiprovider_datacurso'),
+            get_string('privacy:export:remote', 'aiprovider_datacurso'),
+            local\remote_privacy::STORE_TOKEN_MANAGER,
+        ]);
+        $this->assertSame('exported', $section->status);
+        $this->assertSame(['request_log' => 1, 'ratelimit' => 0], $section->detail['counts']);
+        $this->assertSame([['status' => 'invalid']], $section->detail['records']['request_log']);
+    }
+
+    /**
+     * The configuration of the site sends its URL to the token manager, so it is declared.
+     */
+    public function test_metadata_declares_site_url_for_the_token_manager(): void {
+        $locations = $this->get_items_by_type(external_location::class);
+
+        $fields = $locations['datacurso_token_manager']->get_privacy_fields();
+
+        $this->assertSame('privacy:metadata:datacurso_token_manager:site_url', $fields['site_url']);
+    }
+
+    /**
+     * The token manager is erased and exported by the provider; only the shop may still need support.
+     */
+    public function test_token_manager_erasure_is_done_by_the_provider(): void {
+        $summary = get_string('privacy:metadata:datacurso_token_manager', 'aiprovider_datacurso');
+        $this->assertStringNotContainsString('Datacurso support', $summary);
+        $this->assertStringContainsString('The provider erases and exports', $summary);
+        $this->assertStringContainsString('90 days', $summary);
+        $this->assertStringContainsString('400 days', $summary);
+        $shop = get_string('privacy:metadata:datacurso_shop', 'aiprovider_datacurso');
+        $this->assertStringContainsString('Datacurso support', $shop);
+        $statement = get_string('privacy:metadata', 'aiprovider_datacurso');
+        $this->assertStringNotContainsString('token manager and the shop have no privacy endpoint', $statement);
+    }
+
+    /**
+     * The 90 day log holds only the requests whose signature is not valid, and every language says so.
+     */
+    public function test_request_log_wording_exists_in_every_language(): void {
+        global $CFG;
+        $summary = get_string('privacy:metadata:datacurso_request_log', 'aiprovider_datacurso');
+        $this->assertStringContainsString('only those whose signature is not valid', $summary);
+        $this->assertStringNotContainsString('each signed request', $summary);
+
+        $ids = ['privacy:metadata:datacurso_request_log'];
+        foreach (['site', 'userid', 'route', 'signatureresult', 'plugin'] as $field) {
+            $ids[] = 'privacy:metadata:datacurso_request_log:' . $field;
+        }
+        $ids[] = 'privacy:metadata:datacurso_token_manager:site_url';
+        $files = glob($CFG->dirroot . '/ai/provider/datacurso/lang/*/aiprovider_datacurso.php');
+        $this->assertCount(7, $files);
+        foreach ($files as $file) {
+            $string = [];
+            include($file);
+            foreach ($ids as $id) {
+                $this->assertNotEmpty($string[$id] ?? '', basename(dirname($file)) . ': ' . $id);
+            }
+        }
     }
 }
