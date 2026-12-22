@@ -203,6 +203,28 @@ final class request_signer_test extends \advanced_testcase {
     }
 
     /**
+     * The activity progress stream, read by a plugin with its own HTTP client, can be signed as a GET without a body.
+     */
+    public function test_header_lines_sign_the_get_of_the_activity_stream(): void {
+        $lines = request_signer::header_lines(
+            self::LICENSE,
+            'local_coursedynamicrules',
+            'GET',
+            'https://ai.example.test/api/v1/activity/stream/thread-1',
+            '',
+            '',
+            []
+        );
+
+        $token = preg_grep('/^X-Datacurso-Token: /', $lines);
+        $claims = $this->decode(substr(reset($token), strlen('X-Datacurso-Token: ')));
+        $this->assertSame('GET', $claims['m']);
+        $this->assertSame('/api/v1/activity/stream/thread-1', $claims['p']);
+        $this->assertSame('local_coursedynamicrules', $claims['cmp']);
+        $this->assertSame(hash('sha256', ''), $claims['bh']);
+    }
+
+    /**
      * Without a signing secret the request id is still sent, and there is no token.
      */
     public function test_header_lines_without_secret_still_carry_the_request_id(): void {
