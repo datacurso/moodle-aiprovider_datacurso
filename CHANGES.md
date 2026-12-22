@@ -12,6 +12,11 @@
   answer. An erasure is confirmed only when what remains was declared retained. Services without the routes (404, 405)
   leave both stores `unsupported`, as before. The export of a user has a section with the counts and records of the
   token manager. Backed by `remote_privacy_test`, `privacy_remote_test` and `privacy_provider_test`.
+- **A refused signature of the course service privacy routes is named (`AIP-PRIV-001-R1`)**
+  The course service runs an erasure or export only with a valid signature of the site and the `site_id` in the body,
+  which every privacy request of the provider carries. A refusal (401) on a site that has not registered its signing
+  secret is recorded as `sitenotregistered`; it, and an unavailable license check (503), stay pending and are retried.
+  Backed by `remote_privacy_test`.
 - **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
   New adhoc task `erase_remote_privacy_task` (18 attempts, a little over seven days; site administrators are notified
   through the message provider `remoteprivacyfailed` when it gives up), a status check that counts the pending ones, and `attempt`

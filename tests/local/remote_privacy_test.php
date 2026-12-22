@@ -948,4 +948,92 @@ final class remote_privacy_test extends \advanced_testcase {
         $item = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
         $this->assertSame(remote_privacy_result::CONFIRMATION_UNCONFIRMED, $item['confirmation']);
     }
+
+    /**
+     * Every privacy call to the course service is signed, and its body names the site as the service requires it: a
+     * lower case, hyphenated UUID equal to the one of the token. Both plugins, erase, export and a deleted account.
+     */
+    public function test_every_course_privacy_call_is_signed_and_names_the_site_in_the_body(): void {
+        set_config(site_config_secret::SECRET, str_repeat('ab', 32), 'aiprovider_datacurso');
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $this->queue_successful_erasure();
+        $this->make_operation()->erase($userid);
+        foreach ([1, 2] as $unused) {
+            $this->coursecurl->enqueue(self::exported());
+        }
+        $this->servicescurl->enqueue(self::chat_exported());
+        $this->servicescurl->enqueue(self::tm_exported());
+        $this->make_operation()->export($userid);
+        foreach ([1, 2] as $unused) {
+            $this->coursecurl->enqueue(self::erased(0, []));
+            $this->coursecurl->enqueue(self::exported());
+        }
+        $this->make_operation()->erase_pseudonym(str_repeat('d', 32), [
+            remote_privacy::STORE_COURSE_SERVICE_COURSEGEN,
+            remote_privacy::STORE_COURSE_SERVICE_SMARTRULES,
+        ], true);
+
+        $this->assertCount(10, $this->coursecurl->calls);
+        foreach ($this->coursecurl->calls as $call) {
+            $body = json_decode($call['params'], true);
+            $this->assertMatchesRegularExpression(
+                '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/',
+                $body['site_id']
+            );
+            $token = preg_grep('/^X-Datacurso-Token: /', $call['options']['CURLOPT_HTTPHEADER']);
+            $this->assertCount(1, $token, $call['url']);
+            $claims = json_decode(base64_decode(strtr(explode('.', reset($token))[1], '-_', '+/')), true);
+            $this->assertSame($body['site_id'], $claims['iss']);
+            $this->assertSame($body['userid'], $claims['sub']);
+            $this->assertSame(hash('sha256', $call['params']), $claims['bh']);
+        }
+    }
+
+    /**
+     * The answers of the course service to a privacy request it will not run, and the error each one is recorded with.
+     *
+     * @return array
+     */
+    public static function course_refusal_provider(): array {
+        $unsigned = '{"detail":"request_signature_invalid"}';
+        return [
+            'signature of a site not registered' => [false, $unsigned, 401, 'sitenotregistered'],
+            'signature of a registered site' => [true, $unsigned, 401, 'request_signature_invalid'],
+            'licence check unavailable' => [true, '{"detail":"License check unavailable"}', 503, 'httperror'],
+        ];
+    }
+
+    /**
+     * A refusal is a failure that stays pending, and its error says whether the site still has to be registered.
+     *
+     * @dataProvider course_refusal_provider
+     * @param bool $registered Whether the site registered its signing secret.
+     * @param string $body Body of the answer.
+     * @param int $status HTTP status of the answer.
+     * @param string $error Error code recorded.
+     */
+    public function test_a_refused_course_privacy_call_stays_pending(
+        bool $registered,
+        string $body,
+        int $status,
+        string $error
+    ): void {
+        set_config(site_config_secret::SECRET, str_repeat('ab', 32), 'aiprovider_datacurso');
+        if ($registered) {
+            site_config_secret::mark_registered('test-key');
+        }
+        $this->coursecurl->enqueue($body, $status);
+
+        $result = $this->make_operation()->erase_pseudonym(
+            str_repeat('a', 32),
+            [remote_privacy::STORE_COURSE_SERVICE_COURSEGEN],
+            false
+        );
+        $this->resetDebugging();
+
+        $item = $result->get(remote_privacy::STORE_COURSE_SERVICE_COURSEGEN);
+        $this->assertSame(remote_privacy_result::STATUS_FAILED, $item['status']);
+        $this->assertSame($error, $item['error']);
+        $this->assertSame([remote_privacy::STORE_COURSE_SERVICE_COURSEGEN], $result->get_unhandled_stores());
+    }
 }

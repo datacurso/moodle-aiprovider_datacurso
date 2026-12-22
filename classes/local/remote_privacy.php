@@ -42,8 +42,8 @@ use aiprovider_datacurso\task\erase_remote_privacy_task;
  * The stores, and what is done with each one:
  *  - STORE_COURSE_SERVICE_COURSEGEN and STORE_COURSE_SERVICE_SMARTRULES: the course service keeps the
  *    generation requests per site, pseudonym and plugin. Erase is POST /privacy/erase and export is
- *    POST /privacy/export, both with scope "user", once per plugin. The service only reaches data created
- *    with the license key of the request. An erasure is confirmed by a follow-up export that must be empty.
+ *    POST /privacy/export, both with scope "user", once per plugin. The service runs them only with a
+ *    valid signature of the site and only reaches data created with the license key of the request. An erasure is confirmed by a follow-up export that must be empty.
  *  - STORE_AI_SERVICES_CHAT: the AI services keep the AI tutor chat sessions. Erase is
  *    POST /chat/sessions/purge for the user on this site, confirmed by a second purge that must find no
  *    session. Export is POST /chat/sessions/export for the same user and site. Services without that route
@@ -131,6 +131,9 @@ class remote_privacy {
 
     /** @var string Error of a shop the token manager could not reach. */
     public const ERROR_SHOP = 'shopfailed';
+
+    /** @var string Error of a refused signature on a site that has not registered its signing secret. */
+    public const ERROR_UNREGISTERED = 'sitenotregistered';
 
     /** @var string Error of a store skipped because its service failed earlier in the same process. */
     public const ERROR_SERVICE_DOWN = 'servicedown';
@@ -513,6 +516,27 @@ class remote_privacy {
     }
 
     /**
+     * The error recorded for a course service request that did not succeed.
+     *
+     * The course service runs a privacy request only with a valid signature of the site, which it cannot verify before
+     * the site registered its signing secret: repeating the request is of no use until then, and the error says so.
+     * The store stays pending, so that the retry task reaches it once the site is registered.
+     *
+     * @param \Throwable $error Error of the client.
+     * @return string
+     */
+    private static function course_error_code(\Throwable $error): string {
+        $code = request_audit::error_code($error);
+        if ($code !== service_refusal::REASON_SIGNATURE) {
+            return $code;
+        }
+        if (site_config_secret::is_registered((string) get_config('aiprovider_datacurso', 'licensekey'))) {
+            return $code;
+        }
+        return self::ERROR_UNREGISTERED;
+    }
+
+    /**
      * Erase the requests of one plugin in the course service, then confirm with an export.
      *
      * @param remote_privacy_result $result Result to complete.
@@ -535,7 +559,7 @@ class remote_privacy {
             $body = self::course_body($serviceid, $pseudonym);
             $response = self::send(self::SERVICE_COURSE, $client, self::PATH_COURSE_ERASE, $body);
         } catch (\Throwable $e) {
-            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], self::course_error_code($e));
             return;
         }
         if (!is_array($response) || ($response['status'] ?? null) !== 'erased') {
@@ -600,7 +624,7 @@ class remote_privacy {
                 self::course_body($serviceid, $pseudonym)
             );
         } catch (\Throwable $e) {
-            $result->set($store, remote_privacy_result::STATUS_FAILED, [], request_audit::error_code($e));
+            $result->set($store, remote_privacy_result::STATUS_FAILED, [], self::course_error_code($e));
             return;
         }
         if (!is_array($response) || ($response['status'] ?? null) !== 'exported' || !is_array($response['data'] ?? null)) {
