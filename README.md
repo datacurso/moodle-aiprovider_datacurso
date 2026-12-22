@@ -226,7 +226,8 @@ reached first blocks the request:
 - **One request at a time.** A user can have only one counted request of a plugin in progress. The service refuses
   another one sent before the first finishes with "You already have a request in progress", before anything runs. It is
   **on by default** and each plugin's settings page has **One request at a time**; only the signed registration of the
-  site can turn it off. The turn is per user and plugin, so other users and other plugins are never blocked.
+  site can turn it off, and only while **Enable request limit** stays ticked. The turn is per user and plugin, so other
+  users and other plugins are never blocked.
 
   | Plugin | Default | What counts |
   |---|---|---|
@@ -249,11 +250,13 @@ reached first blocks the request:
   `SOCIALCERT-SEC-002-RESIDUAL-002` of the MindFree report 5). Flows that need many internal requests (a course, a
   conversation, a question with several rounds) are counted once, when they start, so a limit never cuts a flow in half.
 
-  **Change or turn it off.** On the settings page of each plugin (`Reports > Datacurso AI reports`, **Plugins** tab,
-  **Settings**), section **Request limit**: change the number and the window, or untick **Enable request limit** to turn
-  it off. The page always shows the value that applies. Until a choice is saved the default applies; a saved choice
-  (including "off") is never replaced by a later default. The same values live in the config names
-  `ratelimit_<service>_requests_enable|limit|window` of `aiprovider_datacurso`.
+  **Change it.** On the settings page of each plugin (`Reports > Datacurso AI reports`, **Plugins** tab,
+  **Settings**), section **Request limit**: change the number and the window. A site can only make a limit stricter than
+  the default of the services. Unticking **Enable request limit** does not remove the limit: the services then apply
+  their default, one request at a time included. Only Datacurso support can raise or remove a limit. The page always
+  shows the value that applies. Until a choice is saved the default applies; a saved choice is never replaced by a later
+  default. The same values live in the config names `ratelimit_<service>_requests_enable|limit|window` of
+  `aiprovider_datacurso`.
 
   **The Moodle AI actions** (text, summaries, images) refuse with the same limit message in the response of the action
   (`errorcode` 403 and the text with the retry time). Moodle 4.5 shows its own generic error in the editor and the course
