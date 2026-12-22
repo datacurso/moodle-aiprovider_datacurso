@@ -411,6 +411,9 @@ every remote call is recorded with the event `external_request_completed` descri
 | Token manager | The credit and request limit counters and the consumption records (see below) | Automatic. The provider calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the token manager, with the body `{site_id, userid, scope: "user", account_deleted}` signed for that pseudonym. An erasure is confirmed by a follow-up export that may only hold the records declared retained | See below |
 | Shop | The credit consumption ledger (service, action, credits, balance and date) | Through the token manager, where the shop supports it (off by default in the service); otherwise requested from Datacurso support with the pseudonym | While the license exists |
 
+The course service is reached at the same URL the generation requests use: the one configured in the development
+settings of Course Creator AI (`local_coursegen`) when there is one, and the public service otherwise.
+
 Nothing is sent when the site has no pseudonym secret (it never sent a pseudonym, so every store reports `nothing` and
 the secret is not created), when the provider is disabled or when there is no license key (the stores report
 `skipped`). The requests follow the transport rules above and do not carry the credit limit headers, so the services
