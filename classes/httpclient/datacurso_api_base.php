@@ -25,6 +25,7 @@ use aiprovider_datacurso\local\request_audit;
 use aiprovider_datacurso\local\request_signer;
 use aiprovider_datacurso\local\privacy_routes;
 use aiprovider_datacurso\local\service_refusal;
+use aiprovider_datacurso\local\site_config_secret;
 use aiprovider_datacurso\local\transport_policy;
 
 require_once($CFG->libdir . '/filelib.php');
@@ -41,12 +42,12 @@ class datacurso_api_base {
     /**
      * Identity fields each client never sends; a client not listed leaves it to the component list below.
      *
-     * No route of the AI services needs the site URL or a timezone: none of their schemas asks for them, no answer
-     * depends on the timezone, and the URL a license check binds a site by is the one the site registers with its
-     * configuration. The course service uses both when it generates content.
+     * No answer of the AI services depends on a timezone, and none of their schemas asks for it. The site URL is only
+     * read by their license check, see get_omitted_identity_fields(). The course service uses both when it generates
+     * content.
      */
     private const CLIENT_OMITTED_IDENTITY_FIELDS = [
-        request_audit::CLIENT_AI_SERVICES => ['site_url', 'timezone'],
+        request_audit::CLIENT_AI_SERVICES => ['timezone'],
     ];
 
     /**
@@ -277,7 +278,9 @@ class datacurso_api_base {
     /**
      * The identity fields a request to a path must not carry, because of its route, its client or its component.
      *
-     * A privacy route needs the site id and the pseudonym only, whoever calls it.
+     * A privacy route needs the site id and the pseudonym only, whoever calls it. The AI services get the site URL only
+     * while the site has not registered its signing secret: their license check binds a free license by the URL the
+     * site registered, and without one it could only match the site id.
      *
      * @param string $path Endpoint path, starting with "/".
      * @return string[] Field names.
@@ -286,7 +289,22 @@ class datacurso_api_base {
         $privacy = self::is_privacy_path($path) ? ['site_url', 'timezone'] : [];
         $client = self::CLIENT_OMITTED_IDENTITY_FIELDS[$this->get_client_name()] ?? [];
         $component = self::OMITTED_IDENTITY_FIELDS[$this->pluginidentity->get_component() ?? ''] ?? [];
-        return array_merge($privacy, $client, $component);
+        return array_merge($privacy, $client, $component, $this->get_registered_omissions());
+    }
+
+    /**
+     * The fields the AI services no longer need once the site has registered its signing secret for this license.
+     *
+     * @return string[] Field names.
+     */
+    private function get_registered_omissions(): array {
+        if ($this->get_client_name() !== request_audit::CLIENT_AI_SERVICES) {
+            return [];
+        }
+        if (!site_config_secret::is_registered((string) $this->licensekey)) {
+            return [];
+        }
+        return ['site_url'];
     }
 
     /**

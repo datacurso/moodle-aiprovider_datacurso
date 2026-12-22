@@ -385,9 +385,10 @@ manager (`POST /site-config`) in a way it can verify:
 ### What the services receive about the site and the user
 
 The requests of the AI services and course service clients carry `site_id`, `userid` and `lang`. The course service
-also receives `site_url` and the user's `timezone` on its generation routes; the AI services receive neither, and no
-privacy route does. The text and image processors identify the site with `X-Site-Id` only. The site URL still reaches
-the token manager with the configuration of the site.
+also receives `site_url` and the user's `timezone` on its generation routes; the AI services never receive the
+timezone, and no privacy route carries either one. The site URL reaches the token manager with the configuration of the
+site, so the AI services (and the text and image processors, in `X-Site-Url` next to `X-Site-Id`) send it only while the
+site has not registered that configuration for its license: without it a free license could only be bound by site id.
 
 ### How the user pseudonym is computed
 
