@@ -86,12 +86,14 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             'timecreated' => 'privacy:metadata:datacurso_shop:timecreated',
         ], 'privacy:metadata:datacurso_shop');
 
-        // Datacurso token manager: applies the per-user credit limit and records consumption. It receives the
-        // user data from the AI services, which forward them from the requests sent by this site; the only thing
-        // this site sends it directly is the configuration of the site (POST /site-config), which holds no user data.
+        // Datacurso token manager: applies the per-user limits and records consumption. It receives the user data
+        // from the AI services, which forward them from the requests sent by this site, and the privacy requests of
+        // remote_privacy (POST /privacy/erase and /privacy/export). The configuration of the site (POST
+        // /site-config) holds the site id and URL and no user data.
         $collection->add_external_location_link('datacurso_token_manager', [
             'licensekey' => 'privacy:metadata:datacurso_token_manager:licensekey',
             'site_id' => 'privacy:metadata:datacurso_token_manager:site_id',
+            'site_url' => 'privacy:metadata:datacurso_token_manager:site_url',
             'userid' => 'privacy:metadata:datacurso_token_manager:userid',
             'service_id' => 'privacy:metadata:datacurso_token_manager:service_id',
             'ratelimit' => 'privacy:metadata:datacurso_token_manager:ratelimit',
@@ -111,7 +113,9 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
         ], 'privacy:metadata:aiprovider_datacurso_consumption');
 
         // Request limit v2: the single request counter lives in the Datacurso services, which keep, per site and
-        // pseudonymous user, the counter of each window, and a request log for 90 days.
+        // pseudonymous user, the counter of each window. The 90 day request log only records the requests whose
+        // signature is not valid (accepted or refused); requests with a valid one are counted by hour without
+        // personal data.
         $collection->add_external_location_link('datacurso_request_counter', [
             'userid' => 'privacy:metadata:datacurso_request_counter:userid',
             'site' => 'privacy:metadata:datacurso_request_counter:site',
@@ -186,10 +190,10 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
      * Exports the rows of the user in aiprovider_datacurso_consumption and aiprovider_datacurso_reqlimit,
      * and, when the site has a pseudonym secret, the pseudonym the remote Datacurso services know the
      * user by, as metadata of the plugin subcontext. It is the value to quote to Datacurso support to
-     * erase or export the data of the token manager and the shop. The secret is never created here.
+     * erase or export the data a service could not handle automatically. The secret is never created here.
      * It also exports the outcome of {@see remote_privacy::export()} per store, under the subfolder
-     * "privacy:export:remote": the data of the stores that export it (the course service), or the status
-     * of the others (unsupported, failed, skipped or nothing).
+     * "privacy:export:remote": the data of the stores that export it (the course service and the token
+     * manager), or the status of the others (unsupported, failed, skipped or nothing).
      *
      * @param approved_contextlist $contextlist The approved contexts to export information for.
      */
@@ -301,13 +305,13 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
      *
      * Deletes the rows of the user in aiprovider_datacurso_consumption and aiprovider_datacurso_reqlimit,
      * then asks {@see remote_privacy::erase()} to erase the data the course service (course generator and
-     * Smart Rules AI requests) and the AI services (AI tutor chat sessions) keep under the pseudonym of the
-     * user. The local deletion never depends on the remote one: a remote failure is only reported to
-     * developers, in the log of external requests and, when a store was not handled, with the event
-     * remote_privacy_incomplete. The token manager and the shop have no privacy
-     * endpoint yet: their data is requested from Datacurso support with the pseudonym of the user, which
-     * the privacy export carries and the CLI script cli/pseudonym.php prints from the user id, also after
-     * the user is deleted.
+     * Smart Rules AI requests), the AI services (AI tutor chat sessions) and the token manager (with the shop,
+     * where it supports it) keep under the pseudonym of the user. The local deletion never depends on the
+     * remote one: a remote failure is only reported to developers, in the log of external requests and, when a
+     * store was not handled, with the event remote_privacy_incomplete; a failed or skipped store is retried by
+     * an adhoc task. A store that cannot be reached automatically (a shop without the route, older services) is
+     * requested from Datacurso support with the pseudonym of the user, which the privacy export carries and the
+     * CLI script cli/pseudonym.php prints from the user id, also after the user is deleted.
      *
      * @param int $userid The user ID
      * @return void
@@ -348,7 +352,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
     /**
      * Log the event remote_privacy_incomplete when a reachable store was not handled; never throws.
      *
-     * Unsupported stores (token manager, shop) are expected and alone do not count.
+     * Unsupported stores (a shop or services without the route) are expected and alone do not count.
      *
      * @param int $userid The user ID
      * @param remote_privacy_result $result Outcome of the remote operation.
