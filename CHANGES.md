@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+### Added
+- **The token manager data is erased and exported by the provider (`AIP-PRIV-001-R1`)**
+  `remote_privacy` calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the
+  token manager, signed, with `{site_id, userid, scope: "user", account_deleted}`. The shop is reported from the same
+  answer. An erasure is confirmed only when what remains was declared retained. Services without the routes (404, 405)
+  leave both stores `unsupported`, as before. The export of a user has a section with the counts and records of the
+  token manager. Backed by `remote_privacy_test`, `privacy_remote_test` and `privacy_provider_test`.
+- **Failed remote erasures are retried (`AIP-PRIV-001-R1`)**
+  New adhoc task `erase_remote_privacy_task` (10 attempts), a status check that counts the pending ones, and `attempt`
+  and `final` in the event `remote_privacy_incomplete`. Deleting a user queues the erasure of the token manager with the
+  account declared deleted. Backed by `erase_remote_privacy_task_test` and `remote_privacy_test`.
+- The course service counts of files removed are reported, and files it could not remove (`files_failed`) leave the
+  erasure unconfirmed. Backed by `remote_privacy_test`.
+
+### Changed
+- **Smart Rules AI requests carry no site URL or timezone (`CDR-PRIV-001-R2`)**
+  The shared transport leaves both out of the requests of `local_coursedynamicrules`; the site id, the pseudonym and the
+  language are still sent, and every other component is unchanged. Backed by `datacurso_api_base_test`; the signature of
+  the activity stream read with `request_signer::header_lines()` is pinned by `request_signer_test`.
+- The privacy declaration adds the site URL sent to the token manager, describes its automatic erasure, export and
+  retention, and says that the 90-day request log holds only the requests whose signature is not valid, accepted or
+  refused. Backed by `privacy_provider_test`.
+
 
 ## [1.10.3] - 2026-12-18
 
@@ -13,7 +36,7 @@ New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment;
 - The site configuration also registers the request limit of Jedomi (`local_jedomi`, default 100 a day), now counted by the services.
 - A 429 `request_site_limit_reached` (the license reached its maximum number of sites) shows its own message (en, es).
 - `request_signer::header_lines()`: signed header lines (token, request id, identity of the component) for plugins that send their request with their own HTTP client.
-- The privacy metadata declares the request counter and the 90-day request log that the Datacurso services now keep (pseudonymous user, site, route, signature result, plugin); the unused local counter table stays declared.
+- The privacy metadata declares the request counter and the 90-day log of the requests whose signature is not valid that the Datacurso services now keep (pseudonymous user, site, route, signature result, plugin); the unused local counter table stays declared.
 - **Tool rounds follow the first call of their flow (`X-Follow-Up-Of`)**
   `datacurso_api_base::get_last_request()` tells the id of the last request (its `X-Request-Id`, the `jti` of its token) and `mark_follow_up_of()` makes the next requests send `X-Follow-Up-Of` with the id of the first call and the same `X-Service-Id` (`set_service_id()`), each with its own token. It replaces `mark_follow_up_of_counted_flow()`: the services decide whether the mark is honoured. Only plain identifiers are sent. A PUT is now sent as JSON, so its token signs the real bytes of the body.
 - **Every request to the services is signed (request limit v2)**

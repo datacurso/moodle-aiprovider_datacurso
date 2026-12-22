@@ -396,7 +396,7 @@ Inside Moodle, the privacy API of the provider exports and deletes the rows of t
 `aiprovider_datacurso_consumption` and `aiprovider_datacurso_reqlimit`. When a Moodle user is deleted, the consumption
 records of that user already copied to the local history are unlinked from the account (they are attributed to nobody
 and stay in the totals of the site), and the pseudonym of that user is removed from the local cache, so records
-synchronised later are not linked to the account either.
+synchronised later are not linked to the account either. The erasure in the token manager is queued at that moment.
 
 The provider also erases and exports the data the Datacurso services keep under the user's pseudonym, through
 `\aiprovider_datacurso\local\remote_privacy`. Its privacy API calls `erase()` for the user after the local rows are
@@ -408,15 +408,27 @@ every remote call is recorded with the event `external_request_completed` descri
 | --- | --- | --- | --- |
 | Course service (course-ai-v2) | The generation requests of `local_coursegen` and `local_coursedynamicrules` | Automatic. The provider calls `POST /api/v1/privacy/erase` and `POST /api/v1/privacy/export` once per plugin, by site, pseudonym and scope `user`. An erasure is confirmed by a follow-up export that must come back empty. The service only reaches data created with the license key of the request | Purged after 30 days by default |
 | AI services (plugins-ai) | The AI tutor chat sessions | Erase automatic: the provider calls `POST /chat/sessions/purge` for the user on this site, and confirms it with a second purge that must find no session. The AI tutor (`local_dttutor`) also calls it from its own privacy API. There is no export by user: the sessions can only be read by session id, which the AI tutor holds | 7 days from the last use of the session |
-| Token manager | The credit limit window and the consumption records (see below) | No privacy endpoint yet: requested from Datacurso support with the pseudonym | While the license exists |
-| Shop | The credit consumption ledger (service, action, credits, balance and date) | No privacy endpoint yet: requested from Datacurso support with the pseudonym | While the license exists |
+| Token manager | The credit and request limit counters and the consumption records (see below) | Automatic. The provider calls `POST /privacy/erase` and `POST /privacy/export` of the AI services, which forward them to the token manager, with the body `{site_id, userid, scope: "user", account_deleted}` signed for that pseudonym. An erasure is confirmed by a follow-up export that may only hold the records declared retained | See below |
+| Shop | The credit consumption ledger (service, action, credits, balance and date) | Through the token manager, where the shop supports it (off by default in the service); otherwise requested from Datacurso support with the pseudonym | While the license exists |
 
 Nothing is sent when the site has no pseudonym secret (it never sent a pseudonym, so every store reports `nothing` and
 the secret is not created), when the provider is disabled or when there is no license key (the stores report
 `skipped`). The requests follow the transport rules above and do not carry the credit limit headers, so the services
 do not check the credit limit of the user on them. The AI services still check the license before the purge: a license without
-balance or with an inactive subscription is refused there, and the store then reports `failed`. Failed erasures are not
-retried automatically; run the data request again, or ask Datacurso support with the pseudonym.
+balance or with an inactive subscription is refused there, and the store then reports `failed`.
+
+**Retry.** When a store of an erasure ends `failed` or `skipped`, the adhoc task
+`\aiprovider_datacurso\task\erase_remote_privacy_task` is queued with the pseudonym, the Moodle user id, the pending
+stores and the account flag, and Moodle retries it with an increasing delay, up to 10 attempts. After the last one the
+task ends (the pseudonym goes with it) and the event `remote_privacy_incomplete` is logged with `final = 1`. The status
+check "Remote erasures pending" (`Site administration > Reports > System status`) counts the tasks still waiting.
+
+**Deleted accounts.** Deleting a Moodle user also queues an erasure of the token manager with `account_deleted: true`,
+so that the counters of a window still open are erased too. While the account exists they are retained until their
+window ends, so that erasing never gives a new quota.
+
+**Older services.** A service without the token manager routes answers 404 or 405: the token manager and the shop are
+reported `unsupported`, with the pseudonym to quote to Datacurso support.
 
 When a service does not answer (no connection, timeout) or answers with a server error (5xx), the provider stops calling
 that service for the rest of the PHP process (one cron run, one web request): its stores report `skipped` with the error
@@ -427,8 +439,8 @@ The data request still completes when a store was not handled, so check the logs
 can reach failed, was skipped or its erasure is unconfirmed, the event "Remote erasure or export of user data
 incomplete" (`\aiprovider_datacurso\event\remote_privacy_incomplete`) is logged in the system context (`Site
 administration > Reports > Logs`, filter by "Other" and the event name). Its related user is the Moodle user id, and its
-data lists, per store, only the status, the error code and the confirmation, never the pseudonym or any answer. The
-token manager and the shop, which are always `unsupported`, do not trigger it alone. To follow up, fix the cause (the
+data lists, per store, only the status, the error code and the confirmation, never the pseudonym or any answer, plus
+the retry attempt and whether it was the last one. A store that is `unsupported` does not trigger it alone. To follow up, fix the cause (the
 error code says which: `servicedown`, `providerdisabled`, `invalidlicensekey`, `license_not_allowed`...) and run a new
 delete data request for the user, which is safe to repeat; if the user is already gone, or the store keeps failing, get
 the pseudonym with `cli/pseudonym.php --userid=<related user id>` and send it to Datacurso support.
@@ -450,13 +462,16 @@ $incomplete = $result->has_failures(); // A store failed, was skipped or is unco
 
 The other routes of the AI services do not store the data they receive.
 
+Smart Rules AI (`local_coursedynamicrules`) requests leave out the site URL and the timezone; every other component
+sends them as before.
+
 The pseudonym of a user is deterministic and the site secret is never rotated, so the site can always recompute it,
 even after the user is deleted, and give Datacurso the exact value for a manual erasure or export request. There are
 two ways to get it:
 
 - **Privacy export.** The data export of a user (`Site administration > Users > Privacy and policies > Data requests`)
   includes the pseudonym in the metadata of the "Datacurso AI provider" folder, with a note saying to quote it to
-  Datacurso support. Once the site has its pseudonym secret, every user's export includes the pseudonym, even when no
+  Datacurso support for data a service could not handle automatically. Once the site has its pseudonym secret, every user's export includes the pseudonym, even when no
   local row of the user is left, because the remote stores may still hold data under it.
 - **Command line.** For any user id, including a deleted user, an administrator can run:
 
@@ -476,20 +491,26 @@ The request limit is counted by the services, not by Moodle. The table `aiprovid
 versions (user, service, start of the window, number of requests and time of the last change) is no longer written; the
 privacy API still exports and deletes its rows until the table is dropped in the next release.
 
-The token manager service applies the per-user consumption limits and reports consumption to the shop. Moodle does not
-call it directly: it receives the user pseudonym, the `site_id`, the service and the `X-RateLimit-*` values from the AI
-services. It keeps:
+The token manager service applies the per-user consumption and request limits and reports consumption to the shop.
+Moodle only calls it for the configuration of the site and, through the AI services, for the privacy routes: the rest
+it receives from the AI services (the user pseudonym, the `site_id`, the service and the `X-RateLimit-*` values). It
+keeps:
 
-- One record (in its MongoDB collection `ratelimit`) per license, site, user pseudonym and service, with the start of
-  the current window, the credits used in it and the time of the last update. Records are written only while a
-  consumption limit is enabled for the service. The license is stored as a digest of the license key, not the key
-  itself.
+- The credit limit counter (MongoDB collection `ratelimit`) per license, site, user pseudonym and service: the start of
+  the window, the credits used and the time of the last update. It expires shortly after its window ends. The license
+  is stored as a digest of the license key, not the key itself.
+- The request limit counter per license, site, user pseudonym and counter. It expires shortly after its window ends.
 - For requests that carry a request id (Jedomi), a consumption record with the service, the models, the usage, the
-  action, the costs, the `site_id` and the user pseudonym.
+  action, the costs, the `site_id` and the user pseudonym. The pseudonym is removed after 90 days and the record is
+  deleted at 400 days (both configurable in the service); records not yet reconciled with billing are kept until they
+  are.
+- A request log with only the requests whose signature is not valid (missing, unregistered site, invalid, not matching,
+  expired or replayed), accepted or refused, among those the request limit counts or that carry a signature. It is kept
+  for 90 days. Requests with a valid signature are only counted per site, counter and hour, without personal data.
 
-Both are kept while the license exists. For each request it forwards the user pseudonym, the action, the service, the
-credits and the cost detail to the consumption API of the shop. The privacy metadata of the provider declares these
-fields as the external location `datacurso_token_manager`.
+For each request it forwards the user pseudonym, the action, the service, the credits and the cost detail to the
+consumption API of the shop. The privacy metadata of the provider declares these fields as the external location
+`datacurso_token_manager`.
 
 ### Credit limit coverage
 
@@ -517,7 +538,9 @@ They are not sent by:
 - The course service keeps its logs for 30 days, without the user, the email, the license key or the texts. The AI
   services and the token manager write log lines with the user pseudonym, the site and the consumption. How long those
   lines are kept depends on the deployment and is not set by this plugin.
-- Token consumption (token manager and shop) is kept while the license exists.
+- In the token manager the limit counters expire after their window, the consumption detail keeps the pseudonym for 90
+  days and is deleted at 400 days, and the log of requests without a valid signature is kept for 90 days. The ledger of
+  the shop is kept while the license exists.
 - The course service purges the generation requests after 30 days by default.
 - The AI tutor chat sessions expire 7 days after their last use.
 - The assignment grading service processes submissions in memory and does not store them.
