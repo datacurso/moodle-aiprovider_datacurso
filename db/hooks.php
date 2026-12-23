@@ -34,6 +34,10 @@ $callbacks = [
         'callback' => \aiprovider_datacurso\hook_listener::class . '::set_model_form_definition_for_aiprovider_datacurso',
     ],
     [
+        'hook' => \core_ai\hook\before_provider_deleted::class,
+        'callback' => \aiprovider_datacurso\task\sync_site_config_adhoc::class . '::before_provider_deleted',
+    ],
+    [
         'hook' => \core\hook\navigation\primary_extend::class,
         'callback' => \aiprovider_datacurso\hook\navigation::class . '::primary_extend',
         'priority' => 100,

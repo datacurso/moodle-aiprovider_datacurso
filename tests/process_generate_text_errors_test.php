@@ -197,4 +197,61 @@ final class process_generate_text_errors_test extends \advanced_testcase {
         $this->assertDebuggingCalledCount(1);
         $this->assertStringContainsString('down', $debugmessages[0]->message);
     }
+
+    /**
+     * A reset time far in the future is not shown as a retry time.
+     */
+    public function test_rate_limit_error_ignores_an_out_of_range_reset_time(): void {
+        $this->set_mock_http([
+            new Response(403, [], '{"detail":"rate_limit_exceeded","reset_at":99999999999}'),
+        ]);
+
+        $response = $this->make_processor()->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertStringContainsString('usage limit', $response->get_errormessage());
+        $this->assertStringNotContainsString(
+            \aiprovider_datacurso\local\reset_time::format(99999999999),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
+     * A 429 of the service for the request limit is reported as a 403 with the message of the limit.
+     */
+    public function test_429_request_limit_gives_the_message_of_the_limit(): void {
+        $resetat = time() + 3600;
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_limit_exceeded', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor()->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_limit_exceeded($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
+     * A 429 of the service for a request already running gives the message of the request in progress.
+     */
+    public function test_429_request_in_progress_gives_its_message(): void {
+        $resetat = time() + 5;
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_in_progress', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor()->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_in_progress($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
+    }
 }

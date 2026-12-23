@@ -15,6 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace aiprovider_datacurso\local\service;
+
 use aiprovider_datacurso\httpclient\datacurso_api;
 
 /**

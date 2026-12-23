@@ -38,9 +38,9 @@ final class plugin_identity_test extends \advanced_testcase {
     /**
      * A blank name counts as none.
      *
-     * @dataProvider blank_components
      * @param string $component A name with nothing in it.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('blank_components')]
     public function test_a_blank_component_counts_as_none(string $component): void {
         $identity = new plugin_identity($component);
 

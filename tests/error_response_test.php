@@ -135,13 +135,22 @@ final class error_response_test extends \advanced_testcase {
     }
 
     /**
+     * A moment to try again within the 24 hours the provider accepts from the service.
+     *
+     * @return int
+     */
+    private static function reset_at(): int {
+        return (int) (ceil((time() + HOURSECS) / HOURSECS) * HOURSECS);
+    }
+
+    /**
      * Text actions combined with the service failures that must reach the user.
      *
      * @return array
      */
     public static function text_failure_provider(): array {
         $failures = [
-            'rate limit' => [403, ['detail' => 'rate_limit_exceeded', 'reset_at' => 1893456000]],
+            'rate limit' => [403, ['detail' => 'rate_limit_exceeded', 'reset_at' => self::reset_at()]],
             'credits exhausted' => [403, ['detail' => 'tokens_not_sufficient']],
             'license not allowed' => [403, ['detail' => 'license_not_allowed']],
             'site not allowed' => [403, ['detail' => 'site_not_allowed']],
@@ -174,7 +183,7 @@ final class error_response_test extends \advanced_testcase {
             'rate_limit_exceeded' => get_string(
                 'error_ratelimit_exceeded',
                 'aiprovider_datacurso',
-                userdate(1893456000, get_string('strftimedatetime', 'langconfig'))
+                \aiprovider_datacurso\local\reset_time::format($body['reset_at'] ?? 0)
             ),
             'tokens_not_sufficient' => get_string('notenoughtokens', 'aiprovider_datacurso'),
             'license_not_allowed' => get_string('license_not_allowed', 'aiprovider_datacurso'),

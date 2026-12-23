@@ -39,6 +39,9 @@ class ratelimiter {
         '/jedomi/v1/files/read' => 'file_read',
     ];
 
+    /** @var string[] Services that share the `/activity/` routes; the calling plugin tells which one it is. */
+    private const ACTIVITY_SERVICES = ['local_coursegen', 'local_coursedynamicrules'];
+
     /** @var \aiprovider_datacurso\provider The Datacurso AI provider instance. */
     protected \aiprovider_datacurso\provider $instanceprovider;
 
@@ -54,11 +57,18 @@ class ratelimiter {
     /**
      * Resolve the configured service id from a request path.
      *
+     * The `/activity/` routes are shared by Course Creator AI and Smart Rules AI, so the path alone does not say whose
+     * they are: they belong to the plugin that makes the request (the one named in its X-Plugin-Name header).
+     *
      * @param string $path Request path starting with '/'.
+     * @param string|null $callercomponent Frankenstyle name of the plugin that makes the request, when known.
      * @return string|null Matching service id or null when unknown.
      */
-    public static function resolve_service_for_path(string $path): ?string {
+    public static function resolve_service_for_path(string $path, ?string $callercomponent = null): ?string {
         $normalised = '/' . ltrim($path, '/');
+        if (str_starts_with($normalised, '/activity/')) {
+            return in_array($callercomponent, self::ACTIVITY_SERVICES, true) ? $callercomponent : null;
+        }
         $map = [
             '/course/' => 'local_coursegen',
             '/resources/' => 'local_coursegen',

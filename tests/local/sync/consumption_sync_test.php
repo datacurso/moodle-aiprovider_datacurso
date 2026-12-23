@@ -54,6 +54,8 @@ final class consumption_sync_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // The reverse map of pseudonyms lives for the whole PHP process: an earlier test may have built it.
+        \aiprovider_datacurso\local\outbound_privacy::reset_static_caches();
 
         global $DB;
         $manager = new \core_ai\manager($DB);

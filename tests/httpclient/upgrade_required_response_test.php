@@ -100,9 +100,9 @@ final class upgrade_required_response_test extends \advanced_testcase {
     /**
      * Any other answer asks for the latest version.
      *
-     * @dataProvider other_answers
      * @param string $body Body of the 426 answer.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('other_answers')]
     public function test_any_other_answer_asks_for_the_latest_version(string $body): void {
         $response = new upgrade_required_response($body);
 

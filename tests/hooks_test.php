@@ -46,13 +46,13 @@ final class hooks_test extends \basic_testcase {
     }
 
     /**
-     * Exactly three callbacks are registered: the two form-extension hooks and
+     * Exactly four callbacks are registered: the two form-extension hooks, the deletion of a provider instance and
      * the primary navigation hook. hook_callbacks::extend_primary_navigation is gone.
      */
-    public function test_hooks_file_registers_exactly_the_three_intended_callbacks(): void {
+    public function test_hooks_file_registers_exactly_the_four_intended_callbacks(): void {
         $callbacks = $this->load_callbacks();
 
-        $this->assertCount(3, $callbacks);
+        $this->assertCount(4, $callbacks);
 
         $pairs = array_map(
             static fn(array $entry): string => $entry['hook'] . '::' . $entry['callback'],
@@ -67,6 +67,11 @@ final class hooks_test extends \basic_testcase {
         $this->assertContains(
             \core_ai\hook\after_ai_action_settings_form_hook::class . '::' .
                 \aiprovider_datacurso\hook_listener::class . '::set_model_form_definition_for_aiprovider_datacurso',
+            $pairs
+        );
+        $this->assertContains(
+            \core_ai\hook\before_provider_deleted::class . '::' .
+                \aiprovider_datacurso\task\sync_site_config_adhoc::class . '::before_provider_deleted',
             $pairs
         );
         $this->assertContains(
