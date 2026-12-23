@@ -21,12 +21,14 @@ defined('MOODLE_INTERNAL') || die();
 require_once(__DIR__ . '/../fixtures/fake_curl.php');
 
 use aiprovider_datacurso\local\license_region;
+use aiprovider_datacurso\local\site_config_secret;
 
 /**
- * The timezone of the user only reaches the services that use it.
+ * The site URL and the timezone of the user only reach the services that use them.
  *
- * AIP-PRIV-001-R1: the AI services read the timezone only on their CV and job matching routes,
- * while the course service uses it on every route.
+ * AIP-PRIV-001-R1: no route of the AI services uses the timezone, the course service uses both when it generates
+ * content, and no privacy route needs them. The license check of the AI services binds a free license to a site URL:
+ * it takes it from the registered configuration, so the URL travels only while the site has not registered.
  *
  * @package    aiprovider_datacurso
  * @category   test
@@ -34,7 +36,7 @@ use aiprovider_datacurso\local\license_region;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(datacurso_api_base::class)]
-final class timezone_minimisation_test extends \advanced_testcase {
+final class identity_minimisation_test extends \advanced_testcase {
     #[\Override]
     protected function setUp(): void {
         global $DB;
@@ -51,6 +53,7 @@ final class timezone_minimisation_test extends \advanced_testcase {
         set_config(license_region::FINGERPRINT, license_region::fingerprint(), 'aiprovider_datacurso');
         set_config(license_region::CHECKED, time(), 'aiprovider_datacurso');
         $this->setUser($this->getDataGenerator()->create_user(['timezone' => 'America/Bogota']));
+        site_config_secret::mark_registered('test-key');
     }
 
     /**
@@ -118,7 +121,7 @@ final class timezone_minimisation_test extends \advanced_testcase {
     }
 
     /**
-     * Routes of the AI services that do not read the timezone.
+     * Routes of the AI services.
      *
      * @return array
      */
@@ -128,35 +131,37 @@ final class timezone_minimisation_test extends \advanced_testcase {
             'assign' => ['/assign/review'],
             'jedomi' => ['/jedomi/v1/chat/completions'],
             'tutor' => ['/chat/message'],
-            'prefix only as a substring' => ['/forum/cv/reply'],
+            'cv' => ['/cv/analyse'],
+            'job matching' => ['/jobmatch/score'],
+            'chat purge' => ['/chat/sessions/purge'],
         ];
     }
 
     /**
-     * A POST to an AI services route that does not use it carries no timezone, and keeps the other fields.
+     * A POST to the AI services carries neither field, even when the plugin put them in its body.
      *
      * @param string $path Route of the AI services.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('ai_services_path_provider')]
-    public function test_ai_services_request_omits_timezone(string $path): void {
-        global $CFG;
+    public function test_ai_services_request_omits_site_url_and_timezone(string $path): void {
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
 
-        $this->make_services_client($curl)->request('POST', $path, ['prompt' => 'hello']);
+        $this->make_services_client($curl)->request('POST', $path, [
+            'prompt' => 'hello',
+            'site_url' => 'https://campus.example.com',
+            'timezone' => 'America/Bogota',
+        ]);
 
         $body = $this->posted_body($curl);
-        $this->assertArrayNotHasKey('timezone', $body);
-        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertSame(['prompt', 'site_id', 'userid', 'lang'], array_keys($body));
         $this->assertSame(datacurso_api_base::get_site_uuid(), $body['site_id']);
-        $this->assertArrayHasKey('userid', $body);
-        $this->assertArrayHasKey('lang', $body);
     }
 
     /**
-     * An upload to the AI services carries no timezone either.
+     * An upload to the AI services carries neither field either.
      */
-    public function test_ai_services_upload_omits_timezone(): void {
+    public function test_ai_services_upload_omits_site_url_and_timezone(): void {
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
         $file = get_file_storage()->create_file_from_string([
@@ -171,45 +176,81 @@ final class timezone_minimisation_test extends \advanced_testcase {
         $this->make_services_client($curl)->upload_file('/forum/upload', $file);
 
         $this->assertArrayNotHasKey('timezone', $curl->calls[0]['params']);
-        $this->assertArrayHasKey('site_url', $curl->calls[0]['params']);
+        $this->assertArrayNotHasKey('site_url', $curl->calls[0]['params']);
+        $this->assertArrayHasKey('site_id', $curl->calls[0]['params']);
     }
 
     /**
-     * Routes of the AI services that read the timezone.
-     *
-     * @return array
+     * The generation requests of the course service keep both fields.
      */
-    public static function timezone_path_provider(): array {
-        return [
-            'cv' => ['/cv/analyse'],
-            'job matching' => ['/jobmatch/score'],
-        ];
-    }
-
-    /**
-     * The CV and job matching routes of the AI services keep receiving the timezone.
-     *
-     * @param string $path Route of the AI services.
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('timezone_path_provider')]
-    public function test_cv_and_jobmatch_routes_keep_timezone(string $path): void {
-        $curl = new fake_curl();
-        $curl->enqueue('{"ok": true}');
-
-        $this->make_services_client($curl)->request('POST', $path, []);
-
-        $this->assertSame('America/Bogota', $this->posted_body($curl)['timezone']);
-    }
-
-    /**
-     * The course service keeps receiving the timezone.
-     */
-    public function test_course_client_keeps_timezone(): void {
+    public function test_course_client_keeps_site_url_and_timezone(): void {
+        global $CFG;
         $curl = new fake_curl();
         $curl->enqueue('{"ok": true}');
 
         $this->make_course_client($curl)->request('POST', '/course/execute', []);
 
-        $this->assertSame('America/Bogota', $this->posted_body($curl)['timezone']);
+        $body = $this->posted_body($curl);
+        $this->assertSame('America/Bogota', $body['timezone']);
+        $this->assertSame($CFG->wwwroot, $body['site_url']);
+    }
+
+    /**
+     * The privacy routes of the course service carry neither field.
+     */
+    public function test_course_privacy_request_omits_site_url_and_timezone(): void {
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok": true}');
+
+        $this->make_course_client($curl)->request('POST', '/privacy/erase', ['userid' => str_repeat('a', 32)]);
+
+        $this->assertSame(['userid', 'site_id', 'lang'], array_keys($this->posted_body($curl)));
+    }
+
+    /**
+     * States in which the services cannot know the URL of the site for this license.
+     *
+     * @return array
+     */
+    public static function unregistered_provider(): array {
+        return [
+            'never registered' => [null],
+            'registered for another license' => ['previous-key'],
+        ];
+    }
+
+    /**
+     * Until the site registers, an AI request carries its URL, which the license check needs, and still no timezone.
+     *
+     * @param string|null $registeredfor License the site registered for, null for none.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unregistered_provider')]
+    public function test_an_unregistered_site_still_sends_its_url_to_the_ai_services(?string $registeredfor): void {
+        global $CFG;
+        unset_config(site_config_secret::REGISTERED, 'aiprovider_datacurso');
+        if ($registeredfor !== null) {
+            site_config_secret::mark_registered($registeredfor);
+        }
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok": true}');
+
+        $this->make_services_client($curl)->request('POST', '/forum/reply', []);
+
+        $body = $this->posted_body($curl);
+        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertArrayNotHasKey('timezone', $body);
+    }
+
+    /**
+     * A privacy route carries neither field, registered or not.
+     */
+    public function test_a_privacy_request_of_an_unregistered_site_omits_site_url(): void {
+        unset_config(site_config_secret::REGISTERED, 'aiprovider_datacurso');
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok": true}');
+
+        $this->make_services_client($curl)->request('POST', '/chat/sessions/purge', []);
+
+        $this->assertSame(['site_id', 'userid', 'lang'], array_keys($this->posted_body($curl)));
     }
 }

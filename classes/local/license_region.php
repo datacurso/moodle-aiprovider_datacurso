@@ -171,32 +171,11 @@ class license_region {
      * @return string
      */
     public static function fingerprint(): string {
-        $key = trim(self::licence_key());
+        $key = trim(site_licence::get());
         if ($key === '') {
             return '';
         }
 
         return sha1($key);
-    }
-
-    /**
-     * The licence key of the enabled Datacurso provider instance, the same one the clients send.
-     *
-     * @return string Empty when no enabled instance holds a key.
-     */
-    private static function licence_key(): string {
-        global $DB;
-
-        $manager = new \core_ai\manager($DB);
-        foreach ($manager->get_provider_instances() as $instance) {
-            if ($instance->get_name() !== self::PLUGIN || $instance->enabled !== true) {
-                continue;
-            }
-            if (!empty($instance->config['licensekey'])) {
-                return (string)$instance->config['licensekey'];
-            }
-        }
-
-        return '';
     }
 }

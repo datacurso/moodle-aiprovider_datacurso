@@ -65,4 +65,51 @@ final class user_service_test extends \advanced_testcase {
         $this->assertDebuggingCalledCount(1);
         $this->assertStringContainsString('SQLSTATE secret', $debugmessages[0]->message);
     }
+
+    /**
+     * The full name is HTML-escaped: the autocomplete of the consumption report renders the label with a
+     * triple mustache ({{{label}}}) and appends it to the original select as HTML, so markup in a name must
+     * reach it as text.
+     */
+    public function test_get_users_escapes_the_full_name(): void {
+        $this->resetAfterTest();
+
+        global $DB;
+        // Written straight to the table: user_create_user() strips tags, but names reach the table
+        // through other paths too (authentication plugins, external syncs, direct imports).
+        $user = $this->getDataGenerator()->create_user();
+        $DB->update_record('user', (object) [
+            'id' => $user->id,
+            'firstname' => 'Eve<script>alert(1)</script>',
+            'lastname' => '<img src=x onerror=alert(2)>',
+        ]);
+
+        $result = user_service::get_users('Eve');
+
+        $this->assertCount(1, $result['users']);
+        $fullname = $result['users'][0]['fullname'];
+        $this->assertStringNotContainsString('<', $fullname);
+        $this->assertStringNotContainsString('>', $fullname);
+        $this->assertSame(s('Eve<script>alert(1)</script> <img src=x onerror=alert(2)>'), $fullname);
+    }
+
+    /**
+     * Through the web service, the escaped full name survives the PARAM_TEXT cleaning of the returns,
+     * which on its own would leave encoded markup intact.
+     */
+    public function test_web_service_returns_the_escaped_full_name(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $DB->update_record('user', (object) ['id' => $user->id, 'firstname' => 'Mallory<script>x</script>', 'lastname' => 'Q']);
+
+        $result = \core_external\external_api::clean_returnvalue(
+            \aiprovider_datacurso\external\get_users::execute_returns(),
+            \aiprovider_datacurso\external\get_users::execute('Mallory')
+        );
+
+        $this->assertSame(s('Mallory<script>x</script> Q'), $result['users'][0]['fullname']);
+    }
 }

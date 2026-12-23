@@ -25,14 +25,15 @@ use aiprovider_datacurso\provider;
  * ("Site administration > AI > AI providers > Datacurso"), which is where the limiter and the consumer plugins read
  * them. They are edited on the settings page of each plugin and of the provider itself (plugins list); the instance
  * form only carries them in hidden fields. This class gives the rest of the plugin the same API the Moodle 4.5 line has, so
- * {@see request_limiter} and {@see limit_consistency} are identical on both lines.
+ * {@see limit_consistency} is identical on both lines.
  *
  * Two independent limits exist per service (the id of a suite plugin, or `aiprovider_datacurso` itself):
- *  - The credit limit is sent to the Datacurso service, which counts the credits consumed once the AI answers. It is
- *    stored as `ratelimit_{service}_enable`, `_limit`, `_window_value`, `_window_unit` and
- *    `_credit_{actionkey}`.
- *  - The request limit never leaves Moodle: {@see request_limiter} counts it before each request is sent. It is stored
- *    as `ratelimit_{service}_requests_enable`, `_limit`, `_window_value` and `_window_unit` (minutes, hours or days).
+ *  - The credit limit (`ratelimit_{service}_enable`, `_limit`, `_window_value`, `_window_unit` and
+ *    `_credit_{actionkey}`) is sent to the Datacurso service, which counts the credits consumed once the AI answers.
+ *  - The request limit (`ratelimit_{service}_requests_enable`, `_limit`, `_window_value`, `_window_unit` and
+ *    `_single`) is registered, signed, with the token manager (see {@see site_config_body}), and the services count it
+ *    in one single counter. Moodle does not count requests. It is ON by default with the values of
+ *    {@see request_limit_defaults} until the administrator stores a choice.
  *
  * Values the form could not validate on the server are normalised when they are read.
  *
@@ -44,27 +45,18 @@ class limit_settings {
     /** @var string[] Allowed window units of the request limit. */
     public const UNITS = ['minutes', 'hours', 'days'];
 
-    /** @var int Request limit prefilled for a service. */
+    /** @var int Request limit of a counter that has no default (never applied while it is off). */
     public const DEFAULT_REQUEST_LIMIT = 10;
 
     /**
      * The enabled Datacurso provider instance, the one the outbound paths use.
      *
-     * The provider is meant to have a single instance; with several, the first enabled one decides, as everywhere else
-     * in the plugin.
+     * With several instances the one with the license key of the site decides, see {@see site_licence}.
      *
      * @return provider|null Null when there is no enabled instance.
      */
     public static function get_provider_instance(): ?provider {
-        global $DB;
-
-        $manager = new \core_ai\manager($DB);
-        foreach ($manager->get_provider_instances() as $instance) {
-            if ($instance->get_name() === 'aiprovider_datacurso' && $instance->enabled === true) {
-                return $instance;
-            }
-        }
-        return null;
+        return site_licence::get_instance() ?? site_licence::get_enabled_instance();
     }
 
     /**
@@ -244,27 +236,64 @@ class limit_settings {
     }
 
     /**
-     * Request limit of a service as the instance configuration holds it.
+     * Request limit of a counter as it applies and as the settings form shows it.
      *
-     * @param string $serviceid Service id.
+     * Each value that was never stored takes the default of {@see request_limit_defaults}: the limit is ON by default
+     * for every counter that has one, and a stored value (an administrator's choice, including "off") always wins.
+     * A counter without a default stays off until it is configured.
+     *
+     * @param string $serviceid Counter id: the service id, or a counter of the service (see request_limit_defaults).
      * @return array{enable: int, limit: int, windowvalue: int, windowunit: string}
      */
     public static function get_request_settings(string $serviceid): array {
-        $instance = self::get_provider_instance();
-        $config = $instance?->config ?? [];
+        $config = self::get_provider_instance()?->config ?? [];
+        $default = request_limit_defaults::get($serviceid);
 
-        $stored = $config["ratelimit_{$serviceid}_requests_limit"] ?? null;
-        $limit = ($stored === null || $stored === '') ? self::DEFAULT_REQUEST_LIMIT : max(1, (int) $stored);
+        $storedlimit = $config["ratelimit_{$serviceid}_requests_limit"] ?? '';
+        $limit = $storedlimit === '' ? ($default['limit'] ?? self::DEFAULT_REQUEST_LIMIT) : max(1, (int) $storedlimit);
 
-        $windowvalue = (int) ($config["ratelimit_{$serviceid}_requests_window_value"] ?? 1);
-        $windowunit = (string) ($config["ratelimit_{$serviceid}_requests_window_unit"] ?? 'hours');
+        $windowvalue = (int) ($config["ratelimit_{$serviceid}_requests_window_value"] ?? 0);
+        $windowunit = (string) ($config["ratelimit_{$serviceid}_requests_window_unit"] ?? '');
+
+        $storedenable = $config["ratelimit_{$serviceid}_requests_enable"] ?? '';
+        $enable = $storedenable === '' ? $default !== null : (int) $storedenable === 1;
 
         return [
-            'enable' => (int) ($config["ratelimit_{$serviceid}_requests_enable"] ?? 0) === 1 ? 1 : 0,
+            'enable' => $enable ? 1 : 0,
             'limit' => $limit,
-            'windowvalue' => $windowvalue > 0 ? $windowvalue : 1,
-            'windowunit' => in_array($windowunit, self::UNITS, true) ? $windowunit : 'hours',
+            'windowvalue' => $windowvalue > 0 ? $windowvalue : ($default['windowvalue'] ?? 1),
+            'windowunit' => in_array($windowunit, self::UNITS, true) ? $windowunit : ($default['windowunit'] ?? 'hours'),
         ];
+    }
+
+    /**
+     * Whether a user may have only one request of a counter in flight; the services enforce it (see {@see site_config_body}).
+     *
+     * On by default for every counter that has a default limit; a stored choice of the administrator always wins.
+     *
+     * @param string $serviceid Counter id.
+     * @return bool
+     */
+    public static function is_single_request_enabled(string $serviceid): bool {
+        $stored = (self::get_provider_instance()?->config ?? [])["ratelimit_{$serviceid}_requests_single"] ?? '';
+        if ($stored === '') {
+            return request_limit_defaults::has_counter($serviceid);
+        }
+        return (int) $stored === 1;
+    }
+
+    /**
+     * Store whether a user may have only one request of a counter in flight.
+     *
+     * No capability check: the caller decides who may change the configuration.
+     *
+     * @param string $serviceid Counter id.
+     * @param bool $enable Whether only one request at a time is allowed.
+     * @return void
+     * @throws \coding_exception When there is no enabled provider instance to keep the choice in.
+     */
+    public static function save_single_request(string $serviceid, bool $enable): void {
+        self::update_instance_config(["ratelimit_{$serviceid}_requests_single" => $enable ? 1 : 0]);
     }
 
     /**

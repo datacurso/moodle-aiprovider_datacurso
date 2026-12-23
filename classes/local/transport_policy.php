@@ -50,6 +50,23 @@ final class transport_policy {
     public const SHOP_TIMEOUT = 30;
 
     /**
+     * @var int Seconds allowed to open the connection of a privacy route (erase or export of a user's data).
+     *
+     * The privacy routes run inside the deletion of users, which tool_dataprivacy does for many users in one
+     * cron run: a reachable service opens a connection in well under a second, so a dead one must not hold
+     * every user for the general connect timeout.
+     */
+    public const PRIVACY_CONNECT_TIMEOUT = 5;
+
+    /**
+     * @var int Seconds allowed for a whole request to a privacy route.
+     *
+     * The privacy routes are short database operations that answer in about a second; 20 seconds leaves room
+     * for a slow database while keeping a stalled service from blocking a bulk deletion for minutes per user.
+     */
+    public const PRIVACY_TIMEOUT = 20;
+
+    /**
      * Whether config.php allows plain HTTP for local development.
      *
      * @return bool
@@ -78,15 +95,16 @@ final class transport_policy {
      * Options for Moodle's \curl wrapper.
      *
      * @param int $timeout Seconds allowed for the whole request.
+     * @param int $connecttimeout Seconds allowed to open the connection.
      * @return array<string, mixed>
      */
-    public static function curl_options(int $timeout): array {
+    public static function curl_options(int $timeout, int $connecttimeout = self::CONNECT_TIMEOUT): array {
         return [
             'CURLOPT_SSL_VERIFYPEER' => true,
             'CURLOPT_SSL_VERIFYHOST' => 2,
             'CURLOPT_FOLLOWLOCATION' => false,
             'CURLOPT_MAXREDIRS' => 0,
-            'CURLOPT_CONNECTTIMEOUT' => self::CONNECT_TIMEOUT,
+            'CURLOPT_CONNECTTIMEOUT' => $connecttimeout,
             'CURLOPT_TIMEOUT' => $timeout,
         ];
     }

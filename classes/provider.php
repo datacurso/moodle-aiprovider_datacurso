@@ -52,6 +52,22 @@ class provider extends \core_ai\provider {
     }
 
     /**
+     * The record core writes when an instance is created, edited, enabled or disabled.
+     *
+     * It is the only point all those changes go through, so it queues the registration of the configuration of the
+     * site (license key and limits) with the Datacurso services.
+     *
+     * @return \stdClass
+     */
+    #[\Override]
+    public function to_record(): \stdClass {
+        if (!empty($this->config['licensekey']) && !during_initial_install()) {
+            \aiprovider_datacurso\task\sync_site_config_adhoc::queue();
+        }
+        return parent::to_record();
+    }
+
+    /**
      * Returns the form used to configure specific action settings.
      *
      * @param string $action

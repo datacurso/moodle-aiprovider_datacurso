@@ -18,9 +18,11 @@ namespace aiprovider_datacurso\httpclient;
 
 defined('MOODLE_INTERNAL') || die();
 
+require_once(__DIR__ . '/../fixtures/site_licence_helper.php');
 require_once(__DIR__ . '/../fixtures/test_upload_client.php');
 require_once(__DIR__ . '/../fixtures/test_header_client.php');
 require_once(__DIR__ . '/../fixtures/fake_curl.php');
+require_once(__DIR__ . '/../fixtures/fake_transport_client.php');
 
 /**
  * Tests for the Datacurso API HTTP client: file upload and error reporting.
@@ -448,5 +450,56 @@ final class datacurso_api_base_test extends \advanced_testcase {
             $this->assertIsArray($call['params']);
             $this->assertSame($expected, $call['params']['userid']);
         }
+    }
+
+    /**
+     * The body and the headers a component sends on a POST.
+     *
+     * @param string $component Plugin that makes the request.
+     * @return array{array, string} Body, and the header lines joined.
+     */
+    private function post_as(string $component): array {
+        \aiprovider_datacurso\site_licence_helper::set_key('test-key');
+        $this->setUser($this->getDataGenerator()->create_user(['timezone' => 'America/Bogota']));
+        $curl = new fake_curl();
+        $curl->enqueue('{"ok":true}');
+        (new fake_transport_client($curl, $component))->request('POST', '/activity/init', ['thread' => 1]);
+        return [$this->posted_body($curl), implode("\n", $curl->calls[0]['options']['CURLOPT_HTTPHEADER'])];
+    }
+
+    /**
+     * Smart Rules AI requests leave out the site URL and the timezone, in the body and in the headers.
+     */
+    public function test_smart_rules_requests_carry_no_site_url_or_timezone(): void {
+        global $CFG;
+        [$body, $headers] = $this->post_as('local_coursedynamicrules');
+
+        $this->assertArrayNotHasKey('site_url', $body);
+        $this->assertArrayNotHasKey('timezone', $body);
+        $this->assertStringNotContainsString($CFG->wwwroot, $headers);
+    }
+
+    /**
+     * The course generator keeps sending the site URL and the timezone.
+     */
+    public function test_coursegen_requests_keep_site_url_and_timezone(): void {
+        global $CFG;
+        [$body] = $this->post_as('local_coursegen');
+
+        $this->assertSame(['thread', 'site_id', 'userid', 'lang', 'site_url', 'timezone'], array_keys($body));
+        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertSame('America/Bogota', $body['timezone']);
+    }
+
+    /**
+     * The site id, the pseudonym and the language are still sent for Smart Rules AI.
+     */
+    public function test_site_id_and_pseudonym_are_still_sent(): void {
+        global $USER;
+        [$body] = $this->post_as('local_coursedynamicrules');
+
+        $this->assertSame(['thread', 'site_id', 'userid', 'lang'], array_keys($body));
+        $this->assertSame(datacurso_api_base::get_site_uuid(), $body['site_id']);
+        $this->assertSame(\aiprovider_datacurso\local\outbound_privacy::pseudonymise_userid($USER->id), $body['userid']);
     }
 }

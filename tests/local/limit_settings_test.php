@@ -31,15 +31,15 @@ require_once(__DIR__ . '/../fixtures/request_limit_config.php');
 #[\PHPUnit\Framework\Attributes\CoversClass(limit_settings::class)]
 final class limit_settings_test extends \advanced_testcase {
     /**
-     * Without an instance the request limit is off and has the defaults.
+     * Without an instance the request limit has the defaults, and it is on.
      */
-    public function test_without_an_instance_the_limit_is_off(): void {
+    public function test_without_an_instance_the_limit_has_the_defaults(): void {
         $this->resetAfterTest();
 
         $this->assertNull(limit_settings::get_provider_instance());
         $this->assertSame([
-            'enable' => 0,
-            'limit' => limit_settings::DEFAULT_REQUEST_LIMIT,
+            'enable' => 1,
+            'limit' => 5,
             'windowvalue' => 1,
             'windowunit' => 'hours',
         ], limit_settings::get_request_settings('local_socialcert'));
@@ -59,7 +59,7 @@ final class limit_settings_test extends \advanced_testcase {
             'windowunit' => 'minutes',
         ], limit_settings::get_request_settings('local_socialcert'));
         // Another service keeps the defaults.
-        $this->assertSame(0, limit_settings::get_request_settings('local_coursegen')['enable']);
+        $this->assertSame(5, limit_settings::get_request_settings('local_coursegen')['limit']);
     }
 
     /**
@@ -76,6 +76,56 @@ final class limit_settings_test extends \advanced_testcase {
     }
 
     /**
+     * A stored choice wins over the default, value by value: an explicit "off" stays off and a stored limit keeps the
+     * default window.
+     */
+    public function test_stored_request_settings_win_over_the_defaults(): void {
+        $this->resetAfterTest();
+        $instance = request_limit_config::get_instance();
+        global $DB;
+        (new \core_ai\manager($DB))->update_provider_instance($instance, [
+            'ratelimit_local_socialcert_requests_enable' => 0,
+            'ratelimit_local_forum_ai_requests_limit' => 7,
+        ] + $instance->config);
+
+        $this->assertSame(0, limit_settings::get_request_settings('local_socialcert')['enable']);
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 7, 'windowvalue' => 1, 'windowunit' => 'days'],
+            limit_settings::get_request_settings('local_forum_ai')
+        );
+    }
+
+    /**
+     * A counter that has no default stays off and nothing breaks.
+     */
+    public function test_a_counter_without_default_is_off(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            ['enable' => 0, 'limit' => limit_settings::DEFAULT_REQUEST_LIMIT, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            limit_settings::get_request_settings('local_unknown')
+        );
+    }
+
+    /**
+     * One request at a time is on by default, and the stored choice is kept in the instance with the license key.
+     */
+    public function test_single_request_is_kept_in_the_instance(): void {
+        $this->resetAfterTest();
+        request_limit_config::get_instance();
+
+        $this->assertTrue(limit_settings::is_single_request_enabled('local_socialcert'));
+        $this->assertFalse(limit_settings::is_single_request_enabled('local_unknown'));
+
+        limit_settings::save_single_request('local_socialcert', false);
+
+        $config = limit_settings::get_provider_instance()->config;
+        $this->assertSame(0, $config['ratelimit_local_socialcert_requests_single']);
+        $this->assertSame(request_limit_config::LICENSE_KEY, $config['licensekey']);
+        $this->assertFalse(limit_settings::is_single_request_enabled('local_socialcert'));
+    }
+
+    /**
      * A disabled instance is not used.
      */
     public function test_a_disabled_instance_is_ignored(): void {
@@ -86,7 +136,8 @@ final class limit_settings_test extends \advanced_testcase {
         (new \core_ai\manager($DB))->disable_provider_instance($instance);
 
         $this->assertNull(limit_settings::get_provider_instance());
-        $this->assertSame(0, limit_settings::get_request_settings('local_socialcert')['enable']);
+        // Without an instance nothing stored applies: the default limit does.
+        $this->assertSame(5, limit_settings::get_request_settings('local_socialcert')['limit']);
     }
 
     /**

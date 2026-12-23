@@ -37,14 +37,16 @@ class fake_transport_client extends datacurso_api_base {
      *
      * @param fake_curl $fakecurl Transport double.
      * @param string|null $callercomponent Plugin that makes the requests, if any.
+     * @param string $baseurl Base URL of the service.
      */
-    public function __construct(fake_curl $fakecurl, ?string $callercomponent = null) {
+    public function __construct(fake_curl $fakecurl, ?string $callercomponent = null, string $baseurl = 'https://example.invalid') {
         // The parent constructor needs an enabled provider instance; these tests only exercise the
         // transport, so the state it would build is set directly.
-        $this->baseurl = 'https://example.invalid';
+        $this->baseurl = rtrim($baseurl, '/');
         $this->licensekey = 'test-key';
         $this->pluginidentity = new plugin_identity($callercomponent);
-        $this->instanceprovider = new \aiprovider_datacurso\provider(
+        // A test that saved limits has a real instance holding them.
+        $this->instanceprovider = \aiprovider_datacurso\local\site_licence::get_instance() ?? new \aiprovider_datacurso\provider(
             enabled: true,
             name: 'test',
             config: json_encode(['licensekey' => 'test-key']),

@@ -17,6 +17,7 @@
 namespace aiprovider_datacurso\httpclient;
 
 use aiprovider_datacurso\local\request_audit;
+use aiprovider_datacurso\local\site_licence;
 use aiprovider_datacurso\local\transport_policy;
 use moodle_exception;
 use moodle_url;
@@ -44,26 +45,11 @@ class datacurso_api {
      * @throws moodle_exception
      */
     public function __construct() {
-        global $DB;
         $this->baseurl = 'https://shop.datacurso.com/index.php?m=tokens_manager&api=';
-        $manager = new \core_ai\manager($DB);
-        $instances = $manager->get_provider_instances();
-        $this->licensekey = null;
-        $instanceprovider = null;
-
-        foreach ($instances as $instance) {
-            if ($instance->get_name() === 'aiprovider_datacurso' && $instance->enabled === true) {
-                $instanceprovider = $instance;
-                $config = $instance->config ?? [];
-                if (!empty($config['licensekey'])) {
-                    $this->licensekey = $config['licensekey'];
-                }
-                break;
-            }
-        }
-        if ($instanceprovider == null) {
+        if (site_licence::get_enabled_instance() === null) {
             throw new \moodle_exception('instance_disabled', 'aiprovider_datacurso');
         }
+        $this->licensekey = site_licence::get();
         if (empty($this->licensekey)) {
             throw new \moodle_exception('licensekey_missing', 'aiprovider_datacurso');
         }
