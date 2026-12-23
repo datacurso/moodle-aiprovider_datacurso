@@ -1,4 +1,10 @@
-## [Unreleased]
+## [1.10.3] - 2026-12-23
+
+Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
+
+New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment; plugins that build their own limit text call it. The refusals for the usage limit, a licence over its site limit, a request counter that cannot be checked and a request that cannot be confirmed as coming from this site were rewritten in English and Spanish (always "usted" in Spanish).
+
+**Compatibility note:** This version is compatible only with **Moodle 4.5**.
 
 ### Added
 - **The AI tutor chat sessions are exported by the provider (`AIP-PRIV-001-R1`)**
@@ -42,33 +48,6 @@
 - The course service counts of files removed are reported, and files it could not remove (`files_failed`) leave the
   erasure unconfirmed and pending: the same erasure is sent again by the retry task until no file is left. Backed by
   `remote_privacy_test` and `erase_remote_privacy_task_test`.
-
-### Changed
-- **The site URL and the timezone only travel where they are used (`AIP-PRIV-001-R1`)**
-  The requests of the AI services carry no `timezone` (the CV and job matching routes included: it never changed their
-  answers), and no privacy route carries `site_url` or `timezone`. The course generation requests keep both. The site
-  URL reaches the token manager with the configuration of the site; once the site has registered it for its license, the
-  AI services requests and the text and image processors (`X-Site-Url`) stop sending it. Until then they keep sending
-  it, so the license check can still bind a free license to the site. Backed by `identity_minimisation_test`,
-  `jedomi_contract_test`, `process_site_headers_test` and `privacy_provider_test`.
-- **Smart Rules AI requests carry no site URL or timezone (`CDR-PRIV-001-R2`)**
-  The shared transport leaves both out of the requests of `local_coursedynamicrules`; the site id, the pseudonym and the
-  language are still sent, and every other component is unchanged. Backed by `datacurso_api_base_test`; the signature of
-  the activity stream read with `request_signer::header_lines()` is pinned by `request_signer_test`.
-- The privacy declaration adds the site URL sent to the token manager, describes its automatic erasure, export and
-  retention, and says that the 90-day request log holds only the requests whose signature is not valid, accepted or
-  refused. Backed by `privacy_provider_test`.
-
-
-## [1.10.3] - 2026-12-18
-
-Request limit v2, privacy fixes and clearer messages when the AI usage limit is reached. The AI provider now words the refusals in plain language and tells the moment to try again as "today at 9:03 PM", "tomorrow at 8:00 AM" or "on Monday 21 December at 8:00 AM", in the time zone and language of the user, without the year.
-
-New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment; plugins that build their own limit text call it. The refusals for the usage limit, a licence over its site limit, a request counter that cannot be checked and a request that cannot be confirmed as coming from this site were rewritten in English and Spanish (always "usted" in Spanish).
-
-**Compatibility note:** This version is compatible only with **Moodle 4.5**.
-
-### Added
 - The site configuration also registers the request limit of Jedomi (`local_jedomi`, default 100 a day), now counted by the services.
 - A 429 `request_site_limit_reached` (the license reached its maximum number of sites) shows its own message (en, es).
 - `request_signer::header_lines()`: signed header lines (token, request id, identity of the component) for plugins that send their request with their own HTTP client.
@@ -85,6 +64,20 @@ New helper `\aiprovider_datacurso\local\reset_time::format()` words that moment;
   The services count the messages of the tutor in their own counter, but the site did not register its limit, so only the default of the service applied and the administrator had no setting for it. `request_limit_defaults` has the new counter (300 per day, the default of the service) and `SERVICE_COUNTED`, which lists the counters that only the service counts: Moodle stores and registers their limit and never counts them. The settings of the tutor show a new section "Request limit: messages", and the registration sends it as `local_dttutor_messages`. New strings `pluginsettings_requestlimit_heading_messages` and `pluginsettings_requestlimit_servicecounted` in all the plugin's languages (English in the packs without a translation). Backed by `tutor_messages_counter_test`
 
 ### Changed
+- **The site URL and the timezone only travel where they are used (`AIP-PRIV-001-R1`)**
+  The requests of the AI services carry no `timezone` (the CV and job matching routes included: it never changed their
+  answers), and no privacy route carries `site_url` or `timezone`. The course generation requests keep both. The site
+  URL reaches the token manager with the configuration of the site; once the site has registered it for its license, the
+  AI services requests and the text and image processors (`X-Site-Url`) stop sending it. Until then they keep sending
+  it, so the license check can still bind a free license to the site. Backed by `identity_minimisation_test`,
+  `jedomi_contract_test`, `process_site_headers_test` and `privacy_provider_test`.
+- **Smart Rules AI requests carry no site URL or timezone (`CDR-PRIV-001-R2`)**
+  The shared transport leaves both out of the requests of `local_coursedynamicrules`; the site id, the pseudonym and the
+  language are still sent, and every other component is unchanged. Backed by `datacurso_api_base_test`; the signature of
+  the activity stream read with `request_signer::header_lines()` is pinned by `request_signer_test`.
+- The privacy declaration adds the site URL sent to the token manager, describes its automatic erasure, export and
+  retention, and says that the 90-day request log holds only the requests whose signature is not valid, accepted or
+  refused. Backed by `privacy_provider_test`.
 - **Moodle no longer counts requests (request limit v2)**
   The services hold the only request counter, reserved before the generation starts. `request_limiter`, `request_inflight`, `request_turn`, `request_use`, the refunds and the mark `mark_follow_up_of_counted_flow()` are removed, and `datacurso_api_base` and the core AI processors send every request. The limit settings, their form and consistency check, the signed registration of the limits and the translation of the refusals stay. The table `aiprovider_datacurso_reqlimit` stays, unused, with its privacy provider, until the update step of the next release drops it. The entries below that describe the counting in Moodle are superseded by this one.
 - **The request limit is on by default for every suite service (MindFree report 5, `SOCIALCERT-SEC-002-RESIDUAL-002` and `DTT-SEC-006-R1`)**
