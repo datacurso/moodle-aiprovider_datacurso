@@ -21,6 +21,10 @@ use aiprovider_datacurso\local\provider_status;
 use aiprovider_datacurso\local\tenant_config;
 use aiprovider_datacurso\local\tenant_resolver;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/fixtures/silent_site_config_service.php');
+
 /**
  * Tests for the separation between viewing the reports and managing the configuration (AIP-SEC-003).
  *
@@ -34,6 +38,15 @@ use aiprovider_datacurso\local\tenant_resolver;
  * @covers \aiprovider_datacurso\form\settings_tenant_form
  */
 final class access_control_test extends \advanced_testcase {
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        \core\di::set(
+            \aiprovider_datacurso\local\service\site_config_service::class,
+            new \aiprovider_datacurso\silent_site_config_service()
+        );
+    }
+
     /** @var string Plugin whose configuration is checked. */
     private const PLUGIN = 'aiprovider_datacurso';
 

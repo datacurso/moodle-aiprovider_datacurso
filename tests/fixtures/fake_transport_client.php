@@ -37,9 +37,10 @@ class fake_transport_client extends datacurso_api_base {
      *
      * @param fake_curl $fakecurl Transport double.
      * @param string|null $callercomponent Plugin that makes the requests, if any.
+     * @param string $baseurl Base URL of the service.
      */
-    public function __construct(fake_curl $fakecurl, ?string $callercomponent = null) {
-        parent::__construct('https://example.invalid', 'test-key', null, $callercomponent);
+    public function __construct(fake_curl $fakecurl, ?string $callercomponent = null, string $baseurl = 'https://example.invalid') {
+        parent::__construct($baseurl, 'test-key', null, $callercomponent);
         $this->fakecurl = $fakecurl;
     }
 

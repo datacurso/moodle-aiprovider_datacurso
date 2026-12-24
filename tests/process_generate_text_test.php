@@ -152,7 +152,71 @@ final class process_generate_text_test extends \advanced_testcase {
 
         $this->assertFalse($response->get_success());
         $this->assertSame(403, $response->get_errorcode());
-        $this->assertStringContainsString('exceeded', $response->get_errormessage());
+        $this->assertStringContainsString('usage limit', $response->get_errormessage());
+    }
+
+    /**
+     * A reset time far in the future is not shown as a retry time.
+     */
+    public function test_rate_limit_error_ignores_an_out_of_range_reset_time(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $this->set_mock_http([
+            new Response(403, [], '{"detail":"rate_limit_exceeded","reset_at":99999999999}'),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertStringNotContainsString(
+            \aiprovider_datacurso\local\reset_time::format(99999999999),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
+     * A 429 of the service for the request limit gives the same message as the limit counted on the site.
+     */
+    public function test_429_request_limit_gives_the_message_of_the_site_limit(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $resetat = time() + 3600;
+
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_limit_exceeded', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_limit_exceeded($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
+    }
+
+    /**
+     * A 429 of the service for a request already running gives the message of the in-flight turn of the site.
+     */
+    public function test_429_request_in_progress_gives_the_message_of_the_site_turn(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $resetat = time() + 5;
+
+        $this->set_mock_http([
+            new Response(429, [], json_encode(['detail' => 'request_in_progress', 'reset_at' => $resetat])),
+        ]);
+
+        $response = $this->make_processor('hi')->process();
+
+        $this->assertFalse($response->get_success());
+        $this->assertSame(403, $response->get_errorcode());
+        $this->assertSame(
+            (new \aiprovider_datacurso\local\request_in_progress($resetat))->getMessage(),
+            $response->get_errormessage()
+        );
     }
 
     /**

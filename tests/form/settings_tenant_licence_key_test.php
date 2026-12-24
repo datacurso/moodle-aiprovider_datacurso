@@ -16,6 +16,7 @@
 
 namespace aiprovider_datacurso\form;
 
+use aiprovider_datacurso\local\service\site_config_service;
 use aiprovider_datacurso\local\tenant_config;
 use aiprovider_datacurso\local\tenant_resolver;
 
@@ -34,6 +35,18 @@ final class settings_tenant_licence_key_test extends \advanced_testcase {
 
     /** @var string Site licence key that must stay hidden from tenant managers. */
     private const SITE_KEY = 'SITE-SECRET-KEY-123';
+
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        // Saving the page registers the limits with the token manager: no test may reach a real one.
+        \core\di::set(site_config_service::class, new class extends site_config_service {
+            #[\Override]
+            public function sync_with_notice(?int $tenantid = null): void {
+                return;
+            }
+        });
+    }
 
     /**
      * Create a tenant manager: a user of a new tenant holding manageconfig, and log in as them.

@@ -49,6 +49,7 @@ final class jedomi_contract_test extends \advanced_testcase {
         $this->resetAfterTest();
         \core\plugininfo\aiprovider::enable_plugin('datacurso', 1);
         set_config('licensekey', 'jedomi-test-key', 'aiprovider_datacurso');
+        \aiprovider_datacurso\local\site_config_secret::mark_registered('jedomi-test-key');
         // Resolve the region beforehand, on the site and on every tenant, so building a client does not ask the shop.
         resolved_region::keep('jedomi-test-key');
     }
@@ -150,7 +151,7 @@ final class jedomi_contract_test extends \advanced_testcase {
         $this->assertSame('en', $body['lang']);
         // The AI services do not read the timezone on this route, so it is not sent.
         $this->assertArrayNotHasKey('timezone', $body);
-        $this->assertSame($CFG->wwwroot, $body['site_url']);
+        $this->assertArrayNotHasKey('site_url', $body);
         // Workplace: the tenant of the user, whose licence and limits apply.
         $this->assertSame((string) tenant_resolver::get_tenant_id((int) $user->id), $body['tenant_id']);
     }

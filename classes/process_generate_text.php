@@ -36,7 +36,8 @@ class process_generate_text extends abstract_processor {
     protected function get_endpoint(): UriInterface {
         // Use the provider's configured base URL (docker service in local, prod URL in production),
         // consistent with the dttutor proxy — no hardcoded host.
-        $baseurl = rtrim((new \aiprovider_datacurso\httpclient\ai_services_api())->get_base_url(), '/');
+        $client = new \aiprovider_datacurso\httpclient\ai_services_api(null, $this->get_action_tenant_id());
+        $baseurl = rtrim($client->get_base_url(), '/');
         return new Uri($baseurl . '/provider/chat/completions');
     }
 
@@ -49,6 +50,9 @@ class process_generate_text extends abstract_processor {
 
     /**
      * Build the request body for the API call.
+     *
+     * @param string $userid Pseudonym of the user the request is made for.
+     * @return array The request body.
      */
     #[\Override]
     protected function build_request_body(string $userid): array {
@@ -84,12 +88,15 @@ class process_generate_text extends abstract_processor {
 
     /**
      * Create HTTP request for send.
+     *
+     * @param string $userid Pseudonym of the user the request is made for.
+     * @return RequestInterface The request.
      */
     #[\Override]
     protected function create_request_object(string $userid): RequestInterface {
         $body = json_encode($this->build_request_body($userid));
 
-        $licensekey = get_config('aiprovider_datacurso', 'licensekey');
+        $licensekey = \aiprovider_datacurso\local\site_licence::get($this->get_action_tenant_id());
 
         return new Request(
             'POST',
@@ -104,6 +111,9 @@ class process_generate_text extends abstract_processor {
 
     /**
      * Process response success API.
+     *
+     * @param ResponseInterface $response Response of the service.
+     * @return array The generated content and its usage data.
      */
     #[\Override]
     protected function handle_api_success(ResponseInterface $response): array {

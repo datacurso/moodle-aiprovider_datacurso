@@ -20,6 +20,7 @@ use aiprovider_datacurso\local\license_region;
 use aiprovider_datacurso\local\limit_settings;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\provider_status;
+use aiprovider_datacurso\local\service\site_config_service;
 use aiprovider_datacurso\local\tenant_config;
 
 defined('MOODLE_INTERNAL') || die();
@@ -295,6 +296,7 @@ class settings_tenant_form extends \moodleform {
     public static function save(\stdClass $data, ?int $tenantid = null): int {
         $tenantid = self::resolve_scope($tenantid);
         $previouslicence = tenant_config::get_stored('aiprovider_datacurso', $tenantid, 'licensekey');
+        $previouslydisabled = provider_status::is_tenant_disabled($tenantid);
 
         $values = clone $data;
         if (property_exists($values, provider_status::CONFIG_NAME)) {
@@ -331,9 +333,17 @@ class settings_tenant_form extends \moodleform {
 
         // The licence decides the region that serves this tenant: drop the region kept for the
         // previous licence so the next request resolves it for the new one.
+        $licencechanged = property_exists($data, 'licensekey')
+            && trim((string) $data->licensekey) !== trim((string) $previouslicence);
         if (trim((string) ($data->licensekey ?? '')) !== trim((string) $previouslicence)) {
             license_region::forget_for_tenant($tenantid);
         }
+
+        // The services enforce the limits, so they receive what was just saved. A change of licence or of the switch
+        // also changes what the other licences in use stand for, so all of them are registered again. A failure never
+        // undoes the save.
+        $all = $licencechanged || $previouslydisabled !== provider_status::is_tenant_disabled($tenantid);
+        \core\di::get(site_config_service::class)->sync_with_notice($all ? null : $tenantid);
 
         return $tenantid;
     }

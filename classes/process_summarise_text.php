@@ -32,12 +32,16 @@ class process_summarise_text extends process_generate_text {
     #[\Override]
     protected function get_endpoint(): UriInterface {
         // Use the provider's configured base URL (docker service in local, prod URL in production).
-        $baseurl = rtrim((new \aiprovider_datacurso\httpclient\ai_services_api())->get_base_url(), '/');
+        $client = new \aiprovider_datacurso\httpclient\ai_services_api(null, $this->get_action_tenant_id());
+        $baseurl = rtrim($client->get_base_url(), '/');
         return new Uri($baseurl . '/provider/chat/completions');
     }
 
     /**
      * System instructions specific for summarys.
+     *
+     * @param string $userid Pseudonym of the user the request is made for.
+     * @return array The request body.
      */
     #[\Override]
     protected function build_request_body(string $userid): array {

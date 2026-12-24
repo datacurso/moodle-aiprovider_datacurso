@@ -79,10 +79,12 @@ class limit_consistency {
      *
      * @param string $serviceid Service id.
      * @param int|null $tenantid Scope whose saved limits are compared; null is the tenant of the current user.
-     * @return string|null The text, or null when the service has no request limit, a limit is off or they do not contradict.
+     * @return string|null The text, or null when the service has no request limit, counts flows, a limit is off or
+     *         they do not contradict.
      */
     public static function get_warning(string $serviceid, ?int $tenantid = null): ?string {
-        if (!request_limiter::is_supported($serviceid)) {
+        // A limit that counts flows, not requests, cannot be compared with the credits of a request.
+        if (!request_limit_defaults::has_counter($serviceid) || in_array($serviceid, request_limit_defaults::FLOW_COUNTED, true)) {
             return null;
         }
         $tenantid = plugin_settings::resolve_tenant($tenantid);

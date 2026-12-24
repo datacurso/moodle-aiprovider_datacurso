@@ -77,7 +77,7 @@ class get_users extends external_api {
             'users' => new external_multiple_structure(
                 new external_single_structure([
                     'id' => new external_value(PARAM_INT, 'User ID'),
-                    'fullname' => new external_value(PARAM_TEXT, 'User full name'),
+                    'fullname' => new external_value(PARAM_TEXT, 'User full name, HTML-escaped'),
                 ])
             ),
         ]);
