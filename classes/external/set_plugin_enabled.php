@@ -137,6 +137,7 @@ class set_plugin_enabled extends external_api {
             $state = provider_settings::is_enabled();
         } else {
             provider_status::set_tenant_enabled($tenantid, $enabled);
+            \core\di::get(\aiprovider_datacurso\local\service\site_config_service::class)->sync_with_notice();
             $state = provider_status::is_enabled($tenantid);
         }
         if ($notify) {

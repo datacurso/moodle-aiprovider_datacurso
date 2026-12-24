@@ -34,14 +34,14 @@ require_once(__DIR__ . '/../fixtures/request_limit_config.php');
  */
 final class limit_settings_test extends \advanced_testcase {
     /**
-     * Without anything saved the request limit is off and has the defaults.
+     * Without anything saved a tenant gets the documented default, which is on.
      */
-    public function test_nothing_saved_means_off_with_the_defaults(): void {
+    public function test_nothing_saved_means_the_documented_default(): void {
         $this->resetAfterTest();
 
         $this->assertSame([
-            'enable' => 0,
-            'limit' => limit_settings::DEFAULT_REQUEST_LIMIT,
+            'enable' => 1,
+            'limit' => 5,
             'windowvalue' => 1,
             'windowunit' => 'hours',
         ], limit_settings::get_request_settings('local_socialcert', 42));
@@ -60,8 +60,9 @@ final class limit_settings_test extends \advanced_testcase {
             'windowvalue' => 3,
             'windowunit' => 'minutes',
         ], limit_settings::get_request_settings('local_socialcert', 42));
-        $this->assertSame(0, limit_settings::get_request_settings('local_socialcert', 43)['enable']);
-        $this->assertSame(0, limit_settings::get_request_settings('local_coursegen', 42)['enable']);
+        $this->assertSame(5, limit_settings::get_request_settings('local_socialcert', 43)['limit']);
+        $this->assertSame(5, limit_settings::get_request_settings('local_coursegen', 42)['limit']);
+        $this->assertSame('days', limit_settings::get_request_settings('local_coursegen', 42)['windowunit']);
     }
 
     /**
@@ -101,9 +102,9 @@ final class limit_settings_test extends \advanced_testcase {
     }
 
     /**
-     * The request limiter counts with the limit of the tenant of the user.
+     * The limit registered for a licence is the one of the tenant that uses it.
      */
-    public function test_the_limiter_uses_the_limit_of_the_tenant_of_the_user(): void {
+    public function test_the_registered_limit_is_the_one_of_the_tenant(): void {
         $this->resetAfterTest();
         if (!tenant_resolver::is_tenancy_available()) {
             $this->markTestSkipped('Tenants exist only on Moodle Workplace.');
@@ -111,17 +112,12 @@ final class limit_settings_test extends \advanced_testcase {
         $tenants = $this->getDataGenerator()->get_plugin_generator('tool_tenant');
         $limited = (int) $tenants->create_tenant()->id;
         $free = (int) $tenants->create_tenant()->id;
-        $limiteduser = $this->getDataGenerator()->create_user();
-        $freeuser = $this->getDataGenerator()->create_user();
-        $tenants->allocate_user((int) $limiteduser->id, $limited);
-        $tenants->allocate_user((int) $freeuser->id, $free);
         request_limit_config::save('local_socialcert', true, 1, 1, 'days', $limited);
 
-        $this->assertSame(0, request_limiter::consume('local_socialcert', (int) $limiteduser->id, 1000));
-        $this->assertGreaterThan(0, request_limiter::consume('local_socialcert', (int) $limiteduser->id, 1001));
-        $this->assertSame(0, request_limiter::consume('local_socialcert', (int) $freeuser->id, 1000));
-        $this->assertSame(0, request_limiter::consume('local_socialcert', (int) $freeuser->id, 1001));
+        $this->assertSame(1, site_config_body::build([$limited])['request_limits']['local_socialcert']['limit']);
+        $this->assertSame(5, site_config_body::build([$free])['request_limits']['local_socialcert']['limit']);
     }
+
     /**
      * Fetch the config_log rows written by this plugin for a setting name, newest first.
      *
@@ -315,6 +311,51 @@ final class limit_settings_test extends \advanced_testcase {
         $this->assertSame(
             ['course_image' => 2000, 'course_noimage' => 1000, 'activity_image' => 100, 'activity_noimage' => 50],
             limit_settings::get_credit_settings('local_coursegen', 42)['credit']
+        );
+    }
+
+    /**
+     * Without saved values the request limit is on, with the documented default of the service.
+     */
+    public function test_request_settings_defaults(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 5, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            limit_settings::get_request_settings('local_socialcert')
+        );
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 30, 'windowvalue' => 1, 'windowunit' => 'days'],
+            limit_settings::get_request_settings('local_forum_ai')
+        );
+    }
+
+    /**
+     * A stored choice wins over the default, value by value: an explicit "off" stays off and a stored limit keeps the
+     * default window.
+     */
+    public function test_stored_request_settings_win_over_the_defaults(): void {
+        $this->resetAfterTest();
+
+        set_config('ratelimit_local_socialcert_requests_enable', 0, 'aiprovider_datacurso');
+        $this->assertSame(0, limit_settings::get_request_settings('local_socialcert')['enable']);
+
+        set_config('ratelimit_local_forum_ai_requests_limit', 7, 'aiprovider_datacurso');
+        $this->assertSame(
+            ['enable' => 1, 'limit' => 7, 'windowvalue' => 1, 'windowunit' => 'days'],
+            limit_settings::get_request_settings('local_forum_ai')
+        );
+    }
+
+    /**
+     * A counter that has no default stays off and nothing breaks.
+     */
+    public function test_a_counter_without_default_is_off(): void {
+        $this->resetAfterTest();
+
+        $this->assertSame(
+            ['enable' => 0, 'limit' => 10, 'windowvalue' => 1, 'windowunit' => 'hours'],
+            limit_settings::get_request_settings('local_unknown')
         );
     }
 

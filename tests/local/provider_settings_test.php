@@ -16,6 +16,10 @@
 
 namespace aiprovider_datacurso\local;
 
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/silent_site_config_service.php');
+
 /**
  * Tests for the provider's own entry in the plugins list, per scope (Moodle Workplace).
  *
@@ -30,6 +34,15 @@ namespace aiprovider_datacurso\local;
  * @covers \aiprovider_datacurso\local\provider_settings
  */
 final class provider_settings_test extends \advanced_testcase {
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        \core\di::set(
+            \aiprovider_datacurso\local\service\site_config_service::class,
+            new \aiprovider_datacurso\silent_site_config_service()
+        );
+    }
+
     /**
      * Create a tenant, or return null when the site has no tenancy.
      *

@@ -71,7 +71,8 @@ class process_generate_image extends abstract_processor {
     #[\Override]
     protected function get_endpoint(): UriInterface {
         // Use the provider's configured base URL (docker service in local, prod URL in production).
-        $baseurl = rtrim((new \aiprovider_datacurso\httpclient\ai_services_api())->get_base_url(), '/');
+        $client = new \aiprovider_datacurso\httpclient\ai_services_api(null, $this->get_action_tenant_id());
+        $baseurl = rtrim($client->get_base_url(), '/');
         return new Uri($baseurl . '/provider/images/generations');
     }
 
@@ -136,7 +137,7 @@ class process_generate_image extends abstract_processor {
     protected function create_request_object(string $userid): RequestInterface {
         $body = json_encode($this->build_request_body($userid));
 
-        $licensekey = get_config('aiprovider_datacurso', 'licensekey');
+        $licensekey = \aiprovider_datacurso\local\site_licence::get($this->get_action_tenant_id());
 
         return new Request(
             'POST',

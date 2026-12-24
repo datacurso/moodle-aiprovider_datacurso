@@ -22,10 +22,12 @@ use aiprovider_datacurso\provider;
  * Reads and writes the per-service limits kept by the provider, per tenant (Moodle Workplace).
  *
  * Two independent limits exist per service (the id of a suite plugin, or `aiprovider_datacurso` itself):
- *  - The credit limit (`ratelimit_{service}_enable|limit|window|creditperaction`) is sent to the Datacurso service,
- *    which counts the credits consumed once the AI answers.
- *  - The request limit (`ratelimit_{service}_requests_enable|limit|window`) never leaves Moodle: it is counted by
- *    {@see request_limiter} before each request is sent, for the tenant of the user.
+ *  - The credit limit (`ratelimit_{service}_enable|limit|window|creditperaction`) is sent to the Datacurso
+ *    service, which counts the credits consumed once the AI answers.
+ *  - The request limit (`ratelimit_{service}_requests_enable|limit|window|single`) is registered, signed, with the
+ *    token manager (see {@see site_config_body}), and the services count it in one single counter. Moodle does not
+ *    count requests. It is ON by default with the values of {@see request_limit_defaults} until the administrator
+ *    stores a choice.
  *
  * Every read and write takes a scope. The site scope (tenant_resolver::NO_TENANT) keeps the config names and encodings
  * of the Moodle 4.5 line (windows as JSON `{"value": int, "unit": "minutes|hours|days"}`), and every tenant that has
@@ -40,7 +42,7 @@ class limit_settings {
     /** @var string[] Allowed window units. */
     public const UNITS = ['minutes', 'hours', 'days'];
 
-    /** @var int Request limit prefilled for a service. */
+    /** @var int Request limit of a counter that has no default (never applied while it is off). */
     public const DEFAULT_REQUEST_LIMIT = 10;
 
     /** @var string Component that owns the settings. */
@@ -124,22 +126,40 @@ class limit_settings {
     }
 
     /**
-     * Request limit of a service as the settings form shows it.
+     * Request limit of a counter as it applies and as the settings form shows it.
      *
-     * @param string $serviceid Service id.
+     * Each value that was never stored (for the tenant or for the site) takes the default of
+     * {@see request_limit_defaults}: the limit is ON by default for every counter that has one, and a stored value
+     * (an administrator's choice, including "off") always wins. A counter without a default stays off until it is
+     * configured.
+     *
+     * @param string $serviceid Counter id: the service id, or a counter of the service (see request_limit_defaults).
      * @param int|null $tenantid Scope to read; null reads the tenant of the current user.
      * @return array{enable: int, limit: int, windowvalue: int, windowunit: string}
      */
     public static function get_request_settings(string $serviceid, ?int $tenantid = null): array {
         $tenantid = plugin_settings::resolve_tenant($tenantid);
+        $default = request_limit_defaults::get($serviceid);
 
         $storedlimit = self::read($tenantid, "ratelimit_{$serviceid}_requests_limit");
-        $limit = ($storedlimit === null || $storedlimit === '') ? self::DEFAULT_REQUEST_LIMIT : max(1, (int) $storedlimit);
+        if ($storedlimit === null || $storedlimit === '') {
+            $limit = $default['limit'] ?? self::DEFAULT_REQUEST_LIMIT;
+        } else {
+            $limit = max(1, (int) $storedlimit);
+        }
 
-        [$windowvalue, $windowunit] = self::read_window($tenantid, "ratelimit_{$serviceid}_requests_window");
+        [$windowvalue, $windowunit] = self::read_window(
+            $tenantid,
+            "ratelimit_{$serviceid}_requests_window",
+            $default['windowvalue'] ?? 1,
+            $default['windowunit'] ?? 'hours'
+        );
+
+        $storedenable = self::read($tenantid, "ratelimit_{$serviceid}_requests_enable");
+        $enable = ($storedenable === null || $storedenable === '') ? $default !== null : (int) $storedenable === 1;
 
         return [
-            'enable' => (int) self::read($tenantid, "ratelimit_{$serviceid}_requests_enable") === 1 ? 1 : 0,
+            'enable' => $enable ? 1 : 0,
             'limit' => $limit,
             'windowvalue' => $windowvalue,
             'windowunit' => $windowunit,
@@ -171,6 +191,39 @@ class limit_settings {
         self::store($tenantid, "ratelimit_{$serviceid}_requests_enable", $enable ? 1 : 0);
         self::store($tenantid, "ratelimit_{$serviceid}_requests_limit", max(1, $limit));
         self::store_window($tenantid, "ratelimit_{$serviceid}_requests_window", $windowvalue, $windowunit);
+    }
+
+    /**
+     * Whether a user may have only one request of a counter in flight; the services enforce it (see {@see site_config_body}).
+     *
+     * On by default for every counter that has a default limit; a stored choice of the administrator always wins.
+     *
+     * @param string $serviceid Counter id.
+     * @param int|null $tenantid Scope to read; null reads the tenant of the current user.
+     * @return bool
+     */
+    public static function is_single_request_enabled(string $serviceid, ?int $tenantid = null): bool {
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
+        $stored = self::read($tenantid, "ratelimit_{$serviceid}_requests_single");
+        if ($stored === null || $stored === '') {
+            return request_limit_defaults::has_counter($serviceid);
+        }
+        return (int) $stored === 1;
+    }
+
+    /**
+     * Store whether a user may have only one request of a counter in flight.
+     *
+     * No capability check: the caller decides who may change the configuration.
+     *
+     * @param string $serviceid Counter id.
+     * @param bool $enable Whether only one request at a time is allowed.
+     * @param int|null $tenantid Scope to write; null writes the tenant of the current user.
+     * @return void
+     */
+    public static function save_single_request(string $serviceid, bool $enable, ?int $tenantid = null): void {
+        $tenantid = plugin_settings::resolve_tenant($tenantid);
+        self::store($tenantid, "ratelimit_{$serviceid}_requests_single", $enable ? 1 : 0);
     }
 
     /**
@@ -222,9 +275,11 @@ class limit_settings {
      *
      * @param int $tenantid Scope.
      * @param string $name Config name of the JSON window.
-     * @return array{0: int, 1: string} Window length and unit; one hour when nothing valid is stored.
+     * @param int $defaultvalue Window length used when nothing valid is stored.
+     * @param string $defaultunit Window unit used when nothing valid is stored.
+     * @return array{0: int, 1: string} Window length and unit; one hour unless the defaults say otherwise.
      */
-    private static function read_window(int $tenantid, string $name): array {
+    private static function read_window(int $tenantid, string $name, int $defaultvalue = 1, string $defaultunit = 'hours'): array {
         $value = self::read($tenantid, "{$name}_value");
         $unit = self::read($tenantid, "{$name}_unit");
         if ($value === null || $unit === null) {
@@ -236,8 +291,8 @@ class limit_settings {
             $value = $window['value'] ?? null;
             $unit = $window['unit'] ?? null;
         }
-        $value = (int) $value > 0 ? (int) $value : 1;
-        $unit = in_array($unit, self::UNITS, true) ? $unit : 'hours';
+        $value = (int) $value > 0 ? (int) $value : $defaultvalue;
+        $unit = in_array($unit, self::UNITS, true) ? $unit : $defaultunit;
         return [$value, $unit];
     }
 

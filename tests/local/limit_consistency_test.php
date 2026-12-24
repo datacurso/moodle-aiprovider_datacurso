@@ -84,15 +84,9 @@ final class limit_consistency_test extends \advanced_testcase {
     public function test_warning_needs_both_limits_enabled(): void {
         $this->resetAfterTest();
 
-        limit_settings::save_credit_settings(
-            'local_socialcert',
-            true,
-            10,
-            1,
-            'hours',
-            ['default' => 3],
-            tenant_resolver::NO_TENANT
-        );
+        $credit = ['default' => 3];
+        limit_settings::save_credit_settings('local_socialcert', true, 10, 1, 'hours', $credit, tenant_resolver::NO_TENANT);
+        limit_settings::save_request_settings('local_socialcert', false, 2, 1, 'hours', tenant_resolver::NO_TENANT);
         $this->assertNull(limit_consistency::get_warning('local_socialcert', tenant_resolver::NO_TENANT));
 
         limit_settings::save_request_settings('local_socialcert', true, 2, 1, 'hours', tenant_resolver::NO_TENANT);
@@ -172,5 +166,17 @@ final class limit_consistency_test extends \advanced_testcase {
         );
         $this->assertNull(limit_consistency::get_warning('local_socialcert', 43));
         $this->assertNull(limit_consistency::get_warning('local_socialcert', tenant_resolver::NO_TENANT));
+    }
+
+    /**
+     * A service that counts flows is never compared: the credits of one request do not say what a flow costs.
+     */
+    public function test_no_warning_for_services_that_count_flows(): void {
+        $this->resetAfterTest();
+
+        limit_settings::save_credit_settings('local_coursegen', true, 10, 1, 'hours', ['course_image' => 3]);
+        limit_settings::save_request_settings('local_coursegen', true, 2, 1, 'hours');
+
+        $this->assertNull(limit_consistency::get_warning('local_coursegen'));
     }
 }

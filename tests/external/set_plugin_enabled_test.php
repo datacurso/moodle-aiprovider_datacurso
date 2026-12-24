@@ -19,7 +19,12 @@ namespace aiprovider_datacurso\external;
 use aiprovider_datacurso\local\plugin_settings;
 use aiprovider_datacurso\local\provider_settings;
 use aiprovider_datacurso\local\provider_status;
+use aiprovider_datacurso\local\tenant_config;
 use aiprovider_datacurso\local\tenant_resolver;
+
+defined('MOODLE_INTERNAL') || die();
+
+require_once(__DIR__ . '/../fixtures/silent_site_config_service.php');
 
 /**
  * Tests for the web service behind the "Enabled" switch of the plugins tab.
@@ -31,6 +36,15 @@ use aiprovider_datacurso\local\tenant_resolver;
  * @covers \aiprovider_datacurso\external\set_plugin_enabled
  */
 final class set_plugin_enabled_test extends \advanced_testcase {
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        \core\di::set(
+            \aiprovider_datacurso\local\service\site_config_service::class,
+            new \aiprovider_datacurso\silent_site_config_service()
+        );
+    }
+
     /**
      * Mark a suite plugin as installed on the test site, whatever the site has.
      *
@@ -56,7 +70,12 @@ final class set_plugin_enabled_test extends \advanced_testcase {
 
         $this->assertFalse($result['enabled']);
         $this->assertFalse(plugin_settings::is_enabled('local_forum_ai'));
-        $this->assertSame('0', get_config('aiprovider_datacurso', 'plugin_enabled_local_forum_ai'));
+        // Without a tenant in the call the state is saved for the tenant of the current user, not for the site.
+        $this->assertSame('0', tenant_config::get_stored(
+            'aiprovider_datacurso',
+            tenant_resolver::get_tenant_id(),
+            'plugin_enabled_local_forum_ai'
+        ));
 
         $result = set_plugin_enabled::execute('local_forum_ai', true);
         $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);

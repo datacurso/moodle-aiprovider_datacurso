@@ -169,8 +169,20 @@ class provider_settings {
         // The licence decides which region serves this site, and it is the only thing that does.
         // Saving a new one drops the region resolved for the old one, so the next request resolves
         // it again instead of answering for a licence that is no longer in force.
-        $setting->set_updatedcallback(license_region::class . '::forget');
+        $setting->set_updatedcallback(self::class . '::on_license_key_updated');
         return $setting;
+    }
+
+    /**
+     * Called when the license key is saved: drop the region of the former license and register the limits of the site.
+     *
+     * The registration never fails the save: a failure shows a notice and the daily task tries again.
+     *
+     * @return void
+     */
+    public static function on_license_key_updated(): void {
+        license_region::forget();
+        \core\di::get(\aiprovider_datacurso\local\service\site_config_service::class)->sync_with_notice();
     }
 
     /**

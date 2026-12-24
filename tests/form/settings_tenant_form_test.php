@@ -16,6 +16,8 @@
 
 namespace aiprovider_datacurso\form;
 
+use aiprovider_datacurso\local\service\site_config_service;
+
 /**
  * Tests for the tenant-aware configuration form.
  *
@@ -26,6 +28,49 @@ namespace aiprovider_datacurso\form;
  * @covers \aiprovider_datacurso\form\settings_tenant_form
  */
 final class settings_tenant_form_test extends \advanced_testcase {
+    #[\Override]
+    protected function setUp(): void {
+        parent::setUp();
+        // Saving the page registers the limits with the token manager: no test may reach a real one.
+        \core\di::set(site_config_service::class, $this->registrations());
+    }
+
+    /**
+     * A registration service that only records what it was asked to register.
+     *
+     * @return site_config_service
+     */
+    private function registrations(): site_config_service {
+        return new class extends site_config_service {
+            /** @var array<int, int|null> Scope of every registration asked for. */
+            public array $asked = [];
+
+            #[\Override]
+            public function sync_with_notice(?int $tenantid = null): void {
+                $this->asked[] = $tenantid;
+            }
+        };
+    }
+
+    /**
+     * Saving registers the licence of the tenant; a change of licence or of the switch registers every licence again.
+     */
+    public function test_saving_registers_the_limits_again(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        if (!\aiprovider_datacurso\local\tenant_resolver::is_tenancy_available()) {
+            $this->markTestSkipped('Needs Moodle Workplace tenancy.');
+        }
+        $tenantid = (int) $this->getDataGenerator()->get_plugin_generator('tool_tenant')->create_tenant()->id;
+        $service = \core\di::get(site_config_service::class);
+
+        settings_tenant_form::save((object) ['provider_enabled' => 1, 'licensekey' => 'TENANT-KEY'], $tenantid);
+        settings_tenant_form::save((object) ['provider_enabled' => 1, 'licensekey' => 'TENANT-KEY'], $tenantid);
+        settings_tenant_form::save((object) ['provider_enabled' => 0, 'licensekey' => 'TENANT-KEY'], $tenantid);
+
+        $this->assertSame([null, $tenantid, null], $service->asked);
+    }
+
     /**
      * A negative per-action credit cost is rejected.
      *
