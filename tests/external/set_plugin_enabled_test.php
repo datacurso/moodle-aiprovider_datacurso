@@ -71,11 +71,12 @@ final class set_plugin_enabled_test extends \advanced_testcase {
         $this->assertFalse($result['enabled']);
         $this->assertFalse(plugin_settings::is_enabled('local_forum_ai'));
         // Without a tenant in the call the state is saved for the tenant of the current user, not for the site.
-        $this->assertSame('0', tenant_config::get_stored(
-            'aiprovider_datacurso',
-            tenant_resolver::get_tenant_id(),
-            'plugin_enabled_local_forum_ai'
-        ));
+        // Without tenancy there is only the site value.
+        $name = 'plugin_enabled_local_forum_ai';
+        $stored = tenant_resolver::is_tenancy_available()
+            ? tenant_config::get_stored('aiprovider_datacurso', tenant_resolver::get_tenant_id(), $name)
+            : get_config('aiprovider_datacurso', $name);
+        $this->assertSame('0', $stored);
 
         $result = set_plugin_enabled::execute('local_forum_ai', true);
         $result = \core_external\external_api::clean_returnvalue(set_plugin_enabled::execute_returns(), $result);
